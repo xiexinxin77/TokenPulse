@@ -1,0 +1,180 @@
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --canvas: #f7f9fc;
+  --surface: #ffffff;
+  --raised: #f8fafc;
+  --subtle: #f8fafc;
+  --overlay: #ffffff;
+  --track: #eff3f8;
+  --border: #e5e9f0;
+  --border2: #d5dce6;
+  --divider: #eef2f6;
+  --text: #111827;
+  --text2: #4b5563;
+  --text3: #6b7280;
+  --hover: #f3f6fb;
+  --chip: #eff3f8;
+  --glass: rgba(255, 255, 255, 0.88);
+  --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.025);
+
+  --brand: #1a73e8;
+  --brand-hover: #155fc4;
+  --brand-soft: #ebf3ff;
+  --brand-text: #1a73e8;
+
+  --in: #1a73e8;
+  --out: #34a853;
+  --cr: #0d9488;
+  --cw: #d97706;
+  --cost: #d93025;
+  --crit: #ea4335;
+  --alert-soft-bar: #f28b82;
+  --serious: #e37400;
+  --warn: #fbbc04;
+  --good: #1e8e3e;
+  --slate: #5f6368;
+  --neutral-bar: #bdc1c6;
+  --grid-line: #edf1f7;
+
+  --badge-blue-bg: #ebf3ff;
+  --badge-blue-fg: #1a73e8;
+  --badge-green-bg: #e6f4ea;
+  --badge-green-fg: #1e8e3e;
+  --badge-amber-bg: #fef7e0;
+  --badge-amber-fg: #e37400;
+  --badge-red-bg: #fce8e6;
+  --badge-red-fg: #d93025;
+
+  --font-sans: 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+[data-theme='warm'] {
+  color-scheme: light;
+  --canvas: #f6f4ee;
+  --surface: #fffefb;
+  --raised: #f9f7f1;
+  --subtle: #f9f7f1;
+  --overlay: #fffefb;
+  --track: #edeae0;
+  --border: #e5e0d4;
+  --border2: #d4cdbd;
+  --divider: #eee9de;
+  --text: #1c1917;
+  --text2: #57534e;
+  --text3: #78716c;
+  --hover: #f3efe6;
+  --chip: #edeae0;
+  --glass: rgba(255, 254, 251, 0.9);
+  --shadow: 0 1px 2px rgba(41, 37, 36, 0.04), 0 4px 12px rgba(41, 37, 36, 0.03);
+
+  --brand: #1d6ce0;
+  --brand-hover: #1759bd;
+  --brand-soft: #e9f1fc;
+  --brand-text: #1d6ce0;
+
+  --in: #2563eb;
+  --out: #2f9e44;
+  --cr: #0f766e;
+  --cw: #b45309;
+  --cost: #c92a2a;
+  --crit: #dc3545;
+  --alert-soft-bar: #ee8c84;
+  --serious: #c26d00;
+  --warn: #e6a800;
+  --good: #237a36;
+  --slate: #64615b;
+  --neutral-bar: #c4bfb2;
+  --grid-line: #ece7db;
+
+  --badge-blue-bg: #e9f1fc;
+  --badge-blue-fg: #1d6ce0;
+  --badge-green-bg: #e5f3ea;
+  --badge-green-fg: #237a36;
+  --badge-amber-bg: #fcf2d8;
+  --badge-amber-fg: #c26d00;
+  --badge-red-bg: #fae6e4;
+  --badge-red-fg: #c92a2a;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #0d1117;
+  --surface: #151b23;
+  --raised: #1b222c;
+  --subtle: #1b222c;
+  --overlay: #1f2733;
+  --track: #232c38;
+  --border: rgba(240, 246, 252, 0.09);
+  --border2: rgba(240, 246, 252, 0.16);
+  --divider: rgba(240, 246, 252, 0.07);
+  --text: #f0f6fc;
+  --text2: #9ca3af;
+  --text3: #7d8590;
+  --hover: rgba(240, 246, 252, 0.05);
+  --chip: rgba(240, 246, 252, 0.07);
+  --glass: rgba(13, 17, 23, 0.86);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 18px rgba(0, 0, 0, 0.22);
+
+  --brand: #3b82f6;
+  --brand-hover: #2563eb;
+  --brand-soft: rgba(59, 130, 246, 0.16);
+  --brand-text: #60a5fa;
+
+  --in: #3b82f6;
+  --out: #22c55e;
+  --cr: #14b8a6;
+  --cw: #f59e0b;
+  --cost: #f87171;
+  --crit: #ef4444;
+  --alert-soft-bar: #f87171;
+  --serious: #fbbf24;
+  --warn: #f59e0b;
+  --good: #4ade80;
+  --slate: #94a3b8;
+  --neutral-bar: #475569;
+  --grid-line: rgba(240, 246, 252, 0.06);
+
+  --badge-blue-bg: rgba(59, 130, 246, 0.16);
+  --badge-blue-fg: #60a5fa;
+  --badge-green-bg: rgba(34, 197, 94, 0.16);
+  --badge-green-fg: #4ade80;
+  --badge-amber-bg: rgba(245, 158, 11, 0.16);
+  --badge-amber-fg: #fbbf24;
+  --badge-red-bg: rgba(239, 68, 68, 0.16);
+  --badge-red-fg: #f87171;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background: var(--canvas);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}

@@ -1,0 +1,53 @@
+server:
+  address: 127.0.0.1
+  port: 7788
+
+spring:
+  application:
+    name: tokenpulse
+  config:
+    import: optional:file:${user.home}/.tokenpulse/config.yml
+  jackson:
+    time-zone: Asia/Shanghai
+    serialization:
+      write-dates-as-timestamps: false
+
+timezone: Asia/Shanghai
+retention-days: 0
+
+sources:
+  claude-code:
+    enabled: true
+    roots:
+      - ~/.claude/projects
+  codex:
+    enabled: true
+    roots:
+      - ~/.codex/sessions
+      - ~/.codex/archived_sessions
+  antigravity:
+    enabled: true
+    roots:
+      - ~/.gemini/antigravity/brain
+  claude-desktop:
+    enabled: false
+    db: ~/.cc-switch/cc-switch.db
+    poll-seconds: 60
+
+ingest:
+  reconcile-seconds: 30
+  debounce-millis: 300
+
+anomaly:
+  spike:
+    z: 3.0
+    min-tokens: 100000
+    min-cost-usd: 1.0
+  week-over-week:
+    ratio: 2.0
+    min-delta-usd: 5.0
+
+tokenpulse:
+  data-dir: ${user.home}/.tokenpulse
+  open-browser: true
+  single-instance-lock: true
