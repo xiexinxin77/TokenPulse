@@ -35,8 +35,11 @@ sources:
     poll-seconds: 60
 
 ingest:
+  enabled: true
   reconcile-seconds: 30
   debounce-millis: 300
+  reader-threads: 2
+  tail-timeout-seconds: 60
 
 anomaly:
   spike:

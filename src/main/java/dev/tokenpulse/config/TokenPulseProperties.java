@@ -78,8 +78,19 @@ public class TokenPulseProperties {
     }
 
     public static class IngestProperties {
+        private boolean enabled = true;
         private int reconcileSeconds = 30;
         private int debounceMillis = 300;
+        private int readerThreads = 2;
+        private int tailTimeoutSeconds = 60;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
 
         public int getReconcileSeconds() {
             return reconcileSeconds;
@@ -95,6 +106,22 @@ public class TokenPulseProperties {
 
         public void setDebounceMillis(int debounceMillis) {
             this.debounceMillis = debounceMillis;
+        }
+
+        public int getReaderThreads() {
+            return readerThreads;
+        }
+
+        public void setReaderThreads(int readerThreads) {
+            this.readerThreads = readerThreads;
+        }
+
+        public int getTailTimeoutSeconds() {
+            return tailTimeoutSeconds;
+        }
+
+        public void setTailTimeoutSeconds(int tailTimeoutSeconds) {
+            this.tailTimeoutSeconds = tailTimeoutSeconds;
         }
     }
 

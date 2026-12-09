@@ -33,7 +33,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "tokenpulse.open-browser=false",
-        "tokenpulse.single-instance-lock=true"
+        "tokenpulse.single-instance-lock=true",
+        "ingest.enabled=false"
 })
 @AutoConfigureMockMvc
 class TokenPulseApplicationTests {
