@@ -2,6 +2,8 @@ package dev.tokenpulse.store;
 
 import dev.tokenpulse.aggregate.HourlyAggregator;
 import dev.tokenpulse.aggregate.SessionSummarizer;
+import dev.tokenpulse.anomaly.AnomalyDetector;
+import dev.tokenpulse.live.SseHub;
 import dev.tokenpulse.pricing.PricingService;
 import dev.tokenpulse.source.UsageEvent;
 import org.duckdb.DuckDBAppender;
@@ -98,6 +100,8 @@ public class EventRepository {
     private final PricingService pricingService;
     private final HourlyAggregator hourlyAggregator;
     private final SessionSummarizer sessionSummarizer;
+    private final SseHub sseHub;
+    private final AnomalyDetector anomalyDetector;
     private boolean stagingReady = false;
 
     public EventRepository(
@@ -105,12 +109,16 @@ public class EventRepository {
             SourceFileRepository sourceFileRepository,
             PricingService pricingService,
             HourlyAggregator hourlyAggregator,
-            SessionSummarizer sessionSummarizer) {
+            SessionSummarizer sessionSummarizer,
+            SseHub sseHub,
+            AnomalyDetector anomalyDetector) {
         this.duckDb = duckDb;
         this.sourceFileRepository = sourceFileRepository;
         this.pricingService = pricingService;
         this.hourlyAggregator = hourlyAggregator;
         this.sessionSummarizer = sessionSummarizer;
+        this.sseHub = sseHub;
+        this.anomalyDetector = anomalyDetector;
     }
 
     /**
@@ -121,13 +129,19 @@ public class EventRepository {
             List<UsageEvent> events,
             Map<Integer, List<ParseErrorRecord>> parseErrorsByFile,
             Collection<SourceFileState> checkpoints) throws SQLException {
+        List<UsageEvent> committedEvents = List.of();
+        Set<LocalDateTime> committedHours = Set.of();
+        int merged;
         Connection conn = duckDb.writeConnection();
         synchronized (conn) {
             ensureStagingTable(conn);
             boolean prevAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
-                int merged = upsertAndAggregateInTx((DuckDBConnection) conn, events);
+                BatchResult batchResult = upsertAndAggregateInTx((DuckDBConnection) conn, events);
+                merged = batchResult.merged();
+                committedEvents = batchResult.pricedEvents();
+                committedHours = batchResult.dirtyHours();
                 if (parseErrorsByFile != null) {
                     for (Map.Entry<Integer, List<ParseErrorRecord>> entry : parseErrorsByFile.entrySet()) {
                         sourceFileRepository.insertParseErrorsInTx(conn, entry.getKey(), entry.getValue());
@@ -139,7 +153,6 @@ public class EventRepository {
                     }
                 }
                 conn.commit();
-                return merged;
             } catch (SQLException ex) {
                 try {
                     conn.rollback();
@@ -151,6 +164,24 @@ public class EventRepository {
                 conn.setAutoCommit(prevAutoCommit);
             }
         }
+
+        if (!committedEvents.isEmpty()) {
+            sseHub.publishUsageBatch(committedEvents, committedHours);
+            anomalyDetector.scheduleIncremental(committedHours, committedEvents);
+        }
+        if ((parseErrorsByFile != null && !parseErrorsByFile.isEmpty())
+                || (checkpoints != null && !checkpoints.isEmpty())) {
+            int errCount = parseErrorsByFile == null ? 0 : parseErrorsByFile.values().stream().mapToInt(List::size).sum();
+            sseHub.publishSourceStatus(Map.of(
+                    "phase", "ingested",
+                    "events", committedEvents.size(),
+                    "parseErrors", errCount,
+                    "ts", AggregateRepository.formatBeijing(Instant.now())));
+            if (errCount > 0) {
+                anomalyDetector.scheduleUnpricedAndQualityRefresh();
+            }
+        }
+        return merged;
     }
 
     private void ensureStagingTable(Connection conn) throws SQLException {
@@ -163,9 +194,9 @@ public class EventRepository {
         stagingReady = true;
     }
 
-    private int upsertAndAggregateInTx(DuckDBConnection conn, List<UsageEvent> events) throws SQLException {
+    private BatchResult upsertAndAggregateInTx(DuckDBConnection conn, List<UsageEvent> events) throws SQLException {
         if (events == null || events.isEmpty()) {
-            return 0;
+            return new BatchResult(0, List.of(), Set.of());
         }
         // Deduplicate inside batch first and price each event.
         Map<String, UsageEvent> deduped = new LinkedHashMap<>(events.size());
@@ -248,7 +279,10 @@ public class EventRepository {
 
         hourlyAggregator.recomputeHoursInTx(conn, dirtyHours);
         sessionSummarizer.recomputeSessionsInTx(conn, dirtySessions);
-        return merged;
+        return new BatchResult(merged, List.copyOf(deduped.values()), Set.copyOf(dirtyHours));
+    }
+
+    private record BatchResult(int merged, List<UsageEvent> pricedEvents, Set<LocalDateTime> dirtyHours) {
     }
 
     private static void appendNullableString(DuckDBAppender appender, String value) throws SQLException {

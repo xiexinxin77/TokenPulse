@@ -126,8 +126,20 @@ public class TokenPulseProperties {
     }
 
     public static class AnomalyProperties {
+        private boolean enabled = true;
         private SpikeProperties spike = new SpikeProperties();
         private WeekOverWeekProperties weekOverWeek = new WeekOverWeekProperties();
+        private OutlierProperties outlier = new OutlierProperties();
+        private CacheDropProperties cacheDrop = new CacheDropProperties();
+        private ParseQualityProperties parseQuality = new ParseQualityProperties();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
 
         public SpikeProperties getSpike() {
             return spike;
@@ -144,12 +156,39 @@ public class TokenPulseProperties {
         public void setWeekOverWeek(WeekOverWeekProperties weekOverWeek) {
             this.weekOverWeek = weekOverWeek;
         }
+
+        public OutlierProperties getOutlier() {
+            return outlier;
+        }
+
+        public void setOutlier(OutlierProperties outlier) {
+            this.outlier = outlier;
+        }
+
+        public CacheDropProperties getCacheDrop() {
+            return cacheDrop;
+        }
+
+        public void setCacheDrop(CacheDropProperties cacheDrop) {
+            this.cacheDrop = cacheDrop;
+        }
+
+        public ParseQualityProperties getParseQuality() {
+            return parseQuality;
+        }
+
+        public void setParseQuality(ParseQualityProperties parseQuality) {
+            this.parseQuality = parseQuality;
+        }
     }
 
     public static class SpikeProperties {
         private double z = 3.0;
+        private double criticalZ = 5.0;
         private long minTokens = 100_000L;
         private double minCostUsd = 1.0;
+        private int baselineHours = 168;
+        private int coldStartHours = 72;
 
         public double getZ() {
             return z;
@@ -157,6 +196,14 @@ public class TokenPulseProperties {
 
         public void setZ(double z) {
             this.z = z;
+        }
+
+        public double getCriticalZ() {
+            return criticalZ;
+        }
+
+        public void setCriticalZ(double criticalZ) {
+            this.criticalZ = criticalZ;
         }
 
         public long getMinTokens() {
@@ -174,11 +221,28 @@ public class TokenPulseProperties {
         public void setMinCostUsd(double minCostUsd) {
             this.minCostUsd = minCostUsd;
         }
+
+        public int getBaselineHours() {
+            return baselineHours;
+        }
+
+        public void setBaselineHours(int baselineHours) {
+            this.baselineHours = baselineHours;
+        }
+
+        public int getColdStartHours() {
+            return coldStartHours;
+        }
+
+        public void setColdStartHours(int coldStartHours) {
+            this.coldStartHours = coldStartHours;
+        }
     }
 
     public static class WeekOverWeekProperties {
         private double ratio = 2.0;
         private double minDeltaUsd = 5.0;
+        private int coldStartDays = 8;
 
         public double getRatio() {
             return ratio;
@@ -194,6 +258,95 @@ public class TokenPulseProperties {
 
         public void setMinDeltaUsd(double minDeltaUsd) {
             this.minDeltaUsd = minDeltaUsd;
+        }
+
+        public int getColdStartDays() {
+            return coldStartDays;
+        }
+
+        public void setColdStartDays(int coldStartDays) {
+            this.coldStartDays = coldStartDays;
+        }
+    }
+
+    public static class OutlierProperties {
+        private double p99Multiplier = 3.0;
+        private int windowDays = 30;
+        private int minSamples = 20;
+
+        public double getP99Multiplier() {
+            return p99Multiplier;
+        }
+
+        public void setP99Multiplier(double p99Multiplier) {
+            this.p99Multiplier = p99Multiplier;
+        }
+
+        public int getWindowDays() {
+            return windowDays;
+        }
+
+        public void setWindowDays(int windowDays) {
+            this.windowDays = windowDays;
+        }
+
+        public int getMinSamples() {
+            return minSamples;
+        }
+
+        public void setMinSamples(int minSamples) {
+            this.minSamples = minSamples;
+        }
+    }
+
+    public static class CacheDropProperties {
+        private double dropPoints = 0.30;
+        private long minTotalInput = 1_000_000L;
+        private int baselineDays = 7;
+
+        public double getDropPoints() {
+            return dropPoints;
+        }
+
+        public void setDropPoints(double dropPoints) {
+            this.dropPoints = dropPoints;
+        }
+
+        public long getMinTotalInput() {
+            return minTotalInput;
+        }
+
+        public void setMinTotalInput(long minTotalInput) {
+            this.minTotalInput = minTotalInput;
+        }
+
+        public int getBaselineDays() {
+            return baselineDays;
+        }
+
+        public void setBaselineDays(int baselineDays) {
+            this.baselineDays = baselineDays;
+        }
+    }
+
+    public static class ParseQualityProperties {
+        private double errorRatio = 0.01;
+        private long minTotalLines = 10L;
+
+        public double getErrorRatio() {
+            return errorRatio;
+        }
+
+        public void setErrorRatio(double errorRatio) {
+            this.errorRatio = errorRatio;
+        }
+
+        public long getMinTotalLines() {
+            return minTotalLines;
+        }
+
+        public void setMinTotalLines(long minTotalLines) {
+            this.minTotalLines = minTotalLines;
         }
     }
 

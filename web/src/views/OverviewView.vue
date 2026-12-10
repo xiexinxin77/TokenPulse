@@ -1,126 +1,319 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { apiGet } from '../api/client'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  fetchBreakdown,
+  fetchHealth,
+  fetchHeatmap,
+  fetchMeta,
+  fetchOverview,
+  fetchRequests,
+  fetchSources,
+  fetchTimeseries
+} from '../api/dashboard'
+import AnomalyCard from '../components/AnomalyCard.vue'
+import FilterBar from '../components/FilterBar.vue'
+import LiveTail from '../components/LiveTail.vue'
 import { useChart } from '../composables/useChart'
-import { buildTrendOption } from '../charts/trendOption'
+import { useQuery } from '../composables/useQuery'
+import { buildHeatmapOption, DAY_LABELS_TOP_DOWN, findHeatmapPeak } from '../charts/heatmapOption'
+import { buildSparklineGeometry } from '../charts/sparklineOption'
+import { buildTrendOption, fillTimeBuckets } from '../charts/trendOption'
+import { useDrillStore } from '../stores/drill'
+import { queryKey, useFiltersStore } from '../stores/filters'
+import { useLiveStore } from '../stores/live'
 import { useThemeStore } from '../stores/theme'
+import {
+  escapeCsvCell,
+  formatBeijingDate,
+  formatBeijingDateTime,
+  formatBeijingIso,
+  formatBucketLabel,
+  formatCompactTokens,
+  formatInteger,
+  formatPercent,
+  formatSignedPercent,
+  formatUsd
+} from '../utils/format'
 
+const route = useRoute()
+const router = useRouter()
+const filters = useFiltersStore()
 const theme = useThemeStore()
+const live = useLiveStore()
+const drill = useDrillStore()
+
+const filterPanelOpen = ref(false)
+const modelsExpanded = ref(false)
+const projectsExpanded = ref(false)
+const meta = ref({ modules: [], models: [], projects: [], timezone: 'Asia/Shanghai' })
 const health = ref(null)
-const healthError = ref('')
-const activeRange = ref('30d')
-const showDemo = ref(true)
-const chartRef = ref(null)
-const { setOption } = useChart(chartRef)
+const sources = ref([])
+const lastSyncedAt = ref('')
+let renderedTrendBuckets = []
+let renderedTrendBucketUnit = 'day'
 
-const ranges = [
-  { id: '30d', label: '近 30 天', subtitle: '2026-11-10 至 2026-12-09（30 天）' },
-  { id: '7d', label: '近 7 天', subtitle: '2026-12-03 至 2026-12-09（7 天）' },
-  { id: '1d', label: '今日', subtitle: '2026-12-09 00:00 至当前' },
-  { id: 'custom', label: '自定义', subtitle: '2026-11-10 至 2026-12-09' }
+const trendChartRef = ref(null)
+const heatmapChartRef = ref(null)
+const trendChart = useChart(trendChartRef, { onClick: handleTrendClick })
+const heatmapChart = useChart(heatmapChartRef, { onClick: handleHeatmapClick })
+
+const rangeOptions = [
+  { id: '30d', label: '近 30 天' },
+  { id: '7d', label: '近 7 天' },
+  { id: 'today', label: '今日' },
+  { id: '90d', label: '近 90 天' },
+  { id: 'custom', label: '自定义' }
 ]
 
-const demo30d = [
-  { label: '11/10', input: 2.8, output: 1.4 },
-  { label: '11/11', input: 2.7, output: 1.35 },
-  { label: '11/12', input: 2.8, output: 1.4 },
-  { label: '11/13', input: 2.9, output: 1.45 },
-  { label: '11/14', input: 2.1, output: 1.0 },
-  { label: '11/15', input: 2.2, output: 1.05 },
-  { label: '11/16', input: 2.85, output: 1.4 },
-  { label: '11/17', input: 2.9, output: 1.45 },
-  { label: '11/18', input: 2.8, output: 1.4 },
-  { label: '11/19', input: 3.1, output: 1.5 },
-  { label: '11/20', input: 2.85, output: 1.4 },
-  { label: '11/21', input: 2.15, output: 1.05 },
-  { label: '11/22', input: 2.1, output: 1.0 },
-  { label: '11/23', input: 3.1, output: 1.5 },
-  { label: '11/24', input: 3.0, output: 1.48 },
-  { label: '11/25', input: 3.15, output: 1.5 },
-  { label: '11/26', input: 3.3, output: 1.55 },
-  { label: '11/27', input: 3.0, output: 1.45 },
-  { label: '11/28', input: 2.25, output: 1.1 },
-  { label: '11/29', input: 2.35, output: 1.15 },
-  { label: '11/30', input: 3.25, output: 1.58 },
-  { label: '12/01', input: 3.1, output: 1.45 },
-  { label: '12/02', input: 3.45, output: 1.62 },
-  { label: '12/03', input: 3.3, output: 1.55 },
-  { label: '12/04', input: 4.1, output: 2.05 },
-  { label: '12/05', input: 2.45, output: 1.2 },
-  { label: '12/06', input: 2.35, output: 1.15 },
-  { label: '12/07', input: 3.25, output: 1.58 },
-  { label: '12/08', input: 3.25, output: 1.58 },
-  { label: '12/09', input: 3.42, output: 1.66 }
+const metricTabs = [
+  { id: 'tokens', label: '总 Token' },
+  { id: 'inputUncached', label: '未缓存输入' },
+  { id: 'output', label: '输出' },
+  { id: 'cacheRead', label: '缓存读取' },
+  { id: 'cacheWrite', label: '缓存写入' },
+  { id: 'cost', label: '费用' }
 ]
 
-const demoModels = [
-  { name: 'Claude Sonnet', pct: 34.2, barWidth: 82, colorVar: 'var(--in)' },
-  { name: 'GPT-5 Codex', pct: 24.6, barWidth: 60, colorVar: 'var(--out)' },
-  { name: 'Claude Opus', pct: 18.3, barWidth: 45, colorVar: 'var(--warn)' },
-  { name: 'Gemini 4 Pro', pct: 12.1, barWidth: 30, colorVar: 'var(--crit)' },
-  { name: 'Claude Haiku', pct: 7.4, barWidth: 19, colorVar: 'var(--slate)' },
-  { name: '其他模型', pct: 3.4, barWidth: 9, colorVar: 'var(--neutral-bar)' }
+const modelBarColors = [
+  'var(--in)',
+  'var(--out)',
+  'var(--warn)',
+  'var(--crit)',
+  'var(--slate)',
+  'var(--neutral-bar)'
 ]
 
-const activeRangeMeta = computed(() => {
-  return ranges.find((r) => r.id === activeRange.value) || ranges[0]
+const dashboardQuery = useQuery(async (snapshotParams, { signal }) => {
+  const { apiParams, resolved, metric, stackBy, compare, breakdownMetric, heatmapMetric, heatmapAgg } = snapshotParams
+  const tsMetric = metric === 'cost' ? 'cost' : 'tokens'
+  const tsStack = metric === 'tokens' || metric === 'cost' ? stackBy : 'none'
+  const tsParams = Object.assign({}, apiParams, {
+    metric: tsMetric,
+    bucket: resolved.bucket,
+    stackBy: tsStack,
+    compare: compare ? 'prev' : ''
+  })
+
+  const [overview, timeseries, modelBreakdown, moduleBreakdown, projectBreakdown, heatmap] = await Promise.all([
+    fetchOverview(apiParams, { signal }),
+    fetchTimeseries(tsParams, { signal }),
+    fetchBreakdown(Object.assign({}, apiParams, { dim: 'model', metric: breakdownMetric, limit: 100 }), { signal }),
+    fetchBreakdown(Object.assign({}, apiParams, { dim: 'module', metric: 'tokens', limit: 20 }), { signal }),
+    fetchBreakdown(Object.assign({}, apiParams, { dim: 'project', metric: 'tokens', limit: 100 }), { signal }),
+    fetchHeatmap(Object.assign({}, apiParams, { metric: heatmapMetric, agg: heatmapAgg }), { signal })
+  ])
+
+  return {
+    resolved,
+    overview,
+    timeseries,
+    modelBreakdown,
+    moduleBreakdown,
+    projectBreakdown,
+    heatmap
+  }
 })
 
-const trendPoints = computed(() => {
-  if (!showDemo.value) {
-    return []
+const resolvedRange = computed(() => {
+  if (dashboardQuery.data.value && dashboardQuery.data.value.resolved) {
+    return dashboardQuery.data.value.resolved
   }
-  if (activeRange.value === '7d') {
-    return demo30d.slice(-7)
-  }
-  if (activeRange.value === '1d') {
-    return demo30d.slice(-1)
-  }
-  return demo30d
+  return filters.resolveRange()
 })
 
-const kpis = computed(() => {
-  if (!showDemo.value) {
-    return {
-      total: '0',
-      input: '0',
-      output: '0',
-      cost: '¥0.00',
-      delta: '待接入采集',
-      costDelta: '待接入采集'
-    }
+const metrics = computed(() => {
+  const ov = dashboardQuery.data.value && dashboardQuery.data.value.overview
+  return ov && ov.metrics ? ov.metrics : null
+})
+
+const totalInputTokens = computed(() => {
+  if (!metrics.value) {
+    return 0
   }
-  if (activeRange.value === '7d') {
-    return {
-      total: '33.6M',
-      input: '22.3M',
-      output: '11.3M',
-      cost: '¥926.40',
-      delta: '↑ +18.2%',
-      costDelta: '↑ +19.0%'
-    }
+  return Number(metrics.value.inputUncached.value || 0)
+    + Number(metrics.value.cacheRead.value || 0)
+    + Number(metrics.value.cacheWrite.value || 0)
+})
+
+const outputShare = computed(() => {
+  if (!metrics.value) {
+    return null
   }
-  if (activeRange.value === '1d') {
-    return {
-      total: '5.1M',
-      input: '3.4M',
-      output: '1.7M',
-      cost: '¥141.20',
-      delta: '↑ +6.4%',
-      costDelta: '↑ +5.8%'
-    }
+  const total = Number(metrics.value.totalTokens.value || 0)
+  if (total <= 0) {
+    return 0
+  }
+  return Number(metrics.value.output.value || 0) / total
+})
+
+const dailyAvgCost = computed(() => {
+  if (!metrics.value) {
+    return null
+  }
+  const days = Math.max(1, resolvedRange.value.days || 1)
+  return Number(metrics.value.costUsd.value || 0) / days
+})
+
+const unpricedRequests = computed(() => {
+  if (!metrics.value || !metrics.value.costUsd) {
+    return 0
+  }
+  return Number(metrics.value.costUsd.unpricedRequests || 0)
+})
+
+const kpiSparks = computed(() => {
+  if (!metrics.value) {
+    return { total: {}, input: {}, output: {}, cost: {} }
   }
   return {
-    total: '128.4M',
-    input: '86.2M',
-    output: '42.2M',
-    cost: '¥3,538.25',
-    delta: '↑ +23.9%',
-    costDelta: '↑ +24.1%'
+    total: buildSparklineGeometry(metrics.value.totalTokens.spark),
+    input: buildSparklineGeometry(metrics.value.inputUncached.spark),
+    output: buildSparklineGeometry(metrics.value.output.spark),
+    cost: buildSparklineGeometry(metrics.value.costUsd.spark)
   }
 })
 
-const modelRows = computed(() => (showDemo.value ? demoModels : []))
+const hasTimeseriesData = computed(() => {
+  const ts = dashboardQuery.data.value && dashboardQuery.data.value.timeseries
+  return Boolean(ts && Array.isArray(ts.points) && ts.points.length > 0)
+})
+
+const modelRows = computed(() => {
+  const bd = dashboardQuery.data.value && dashboardQuery.data.value.modelBreakdown
+  const items = bd && Array.isArray(bd.items) ? bd.items : []
+  if (items.length === 0) {
+    return { rows: [], totalCount: 0, totalLabel: '0' }
+  }
+
+  const isCost = filters.breakdownMetric === 'cost'
+  const totalVal = items.reduce((acc, it) => acc + Number(isCost ? it.costUsd : it.totalTokens), 0)
+  const visibleSource = modelsExpanded.value ? items : items.slice(0, 5)
+  const rest = modelsExpanded.value ? [] : items.slice(5)
+
+  const mapped = visibleSource.map((it, idx) => {
+    const val = Number(isCost ? it.costUsd : it.totalTokens)
+    const pct = totalVal > 0 ? (val / totalVal) * 100 : 0
+    return {
+      key: it.key,
+      name: it.key,
+      isOther: false,
+      value: val,
+      tokens: Number(it.totalTokens || 0),
+      costUsd: Number(it.costUsd || 0),
+      requests: Number(it.requests || 0),
+      unpricedRequests: Number(it.unpricedRequests || 0),
+      pct,
+      colorVar: idx < 5 ? modelBarColors[idx] : modelBarColors[5]
+    }
+  })
+
+  if (rest.length > 0) {
+    let otherVal = 0
+    let otherTokens = 0
+    let otherCost = 0
+    let otherReqs = 0
+    for (let i = 0; i < rest.length; i++) {
+      const it = rest[i]
+      otherVal += Number(isCost ? it.costUsd : it.totalTokens)
+      otherTokens += Number(it.totalTokens || 0)
+      otherCost += Number(it.costUsd || 0)
+      otherReqs += Number(it.requests || 0)
+    }
+    mapped.push({
+      key: '__others__',
+      name: `其他 ${rest.length} 个模型`,
+      isOther: true,
+      value: otherVal,
+      tokens: otherTokens,
+      costUsd: otherCost,
+      requests: otherReqs,
+      unpricedRequests: 0,
+      pct: totalVal > 0 ? (otherVal / totalVal) * 100 : 0,
+      colorVar: modelBarColors[5]
+    })
+  }
+
+  const maxPct = mapped.reduce((m, r) => (r.pct > m ? r.pct : m), 0)
+  for (let i = 0; i < mapped.length; i++) {
+    mapped[i].barWidth = maxPct > 0 ? Math.max(4, Math.round((mapped[i].pct / maxPct) * 100)) : 0
+  }
+
+  return {
+    rows: mapped,
+    totalCount: items.length,
+    totalLabel: isCost ? formatUsd(totalVal) : formatCompactTokens(totalVal)
+  }
+})
+
+const moduleRows = computed(() => {
+  const bd = dashboardQuery.data.value && dashboardQuery.data.value.moduleBreakdown
+  const items = bd && Array.isArray(bd.items) ? bd.items : []
+  const maxTokens = items.reduce((m, it) => Math.max(m, Number(it.totalTokens || 0)), 0)
+  return items.map((it) => {
+    const total = Number(it.totalTokens || 0)
+    const ratio = maxTokens > 0 ? (total / maxTokens) * 100 : 0
+    const segTotal = Math.max(1, total)
+    return {
+      key: it.key,
+      tokens: total,
+      costUsd: Number(it.costUsd || 0),
+      requests: Number(it.requests || 0),
+      inW: (Number(it.inputUncached || 0) / segTotal) * ratio,
+      crW: (Number(it.cacheRead || 0) / segTotal) * ratio,
+      cwW: (Number(it.cacheWrite || 0) / segTotal) * ratio,
+      outW: (Number(it.output || 0) / segTotal) * ratio
+    }
+  })
+})
+
+const projectRows = computed(() => {
+  const bd = dashboardQuery.data.value && dashboardQuery.data.value.projectBreakdown
+  const items = bd && Array.isArray(bd.items) ? bd.items : []
+  const visible = projectsExpanded.value ? items : items.slice(0, 5)
+  const maxTokens = items.reduce((m, it) => Math.max(m, Number(it.totalTokens || 0)), 0)
+  return {
+    totalCount: items.length,
+    rows: visible.map((it) => {
+      const total = Number(it.totalTokens || 0)
+      return {
+        key: it.key,
+        tokens: total,
+        costUsd: Number(it.costUsd || 0),
+        requests: Number(it.requests || 0),
+        share: Number(it.share || 0),
+        barWidth: maxTokens > 0 ? Math.max(4, Math.round((total / maxTokens) * 100)) : 0
+      }
+    })
+  }
+})
+
+const heatmapPeak = computed(() => {
+  const hm = dashboardQuery.data.value && dashboardQuery.data.value.heatmap
+  return findHeatmapPeak(hm)
+})
+
+const enabledSourceCount = computed(() => {
+  return sources.value.filter((s) => s.enabled).length
+})
+
+const totalSourceErrors = computed(() => {
+  return sources.value.reduce((acc, s) => acc + Number(s.parseErrors || 0), 0)
+})
+
+function deltaClass(changeRate, invertGood) {
+  if (changeRate === null || changeRate === undefined) {
+    return 'delta-muted'
+  }
+  const n = Number(changeRate)
+  if (Math.abs(n) < 0.0005) {
+    return 'delta-muted'
+  }
+  if (invertGood) {
+    return n > 0 ? 'delta-down' : 'delta-up'
+  }
+  return n > 0 ? 'delta-up' : 'delta-down'
+}
 
 function readCssPalette() {
   if (typeof window === 'undefined') {
@@ -131,32 +324,295 @@ function readCssPalette() {
   return {
     in: get('--in'),
     out: get('--out'),
+    cr: get('--cr'),
+    cw: get('--cw'),
+    cost: get('--cost'),
     alert: get('--crit'),
     alertSoft: get('--alert-soft-bar'),
+    warn: get('--warn'),
+    slate: get('--slate'),
+    neutralBar: get('--neutral-bar'),
     gridLine: get('--grid-line'),
     text3: get('--text3'),
     surface: get('--surface'),
     border: get('--border'),
-    text: get('--text')
+    text: get('--text'),
+    h0: get('--h0'),
+    h1: get('--h1'),
+    h2: get('--h2'),
+    h3: get('--h3'),
+    h4: get('--h4'),
+    h5: get('--h5')
   }
 }
 
-async function renderChart() {
+async function renderCharts() {
   await nextTick()
-  const option = buildTrendOption(trendPoints.value, readCssPalette(), 6.0)
-  setOption(option)
+  const payload = dashboardQuery.data.value
+  if (!payload) {
+    return
+  }
+  const palette = readCssPalette()
+  const ts = payload.timeseries
+  if (ts && Array.isArray(ts.points) && ts.points.length > 0) {
+    const fromIso = ts.range ? ts.range.from : payload.resolved.from
+    const toIso = ts.range ? ts.range.to : payload.resolved.to
+    renderedTrendBucketUnit = payload.resolved.bucket
+    renderedTrendBuckets = fillTimeBuckets(ts.points, fromIso, toIso, renderedTrendBucketUnit)
+    const trendOpt = buildTrendOption({
+      points: ts.points,
+      previousPoints: ts.previousPoints,
+      from: fromIso,
+      to: toIso,
+      previousFrom: ts.previousRange ? ts.previousRange.from : null,
+      previousTo: ts.previousRange ? ts.previousRange.to : null,
+      bucket: renderedTrendBucketUnit,
+      metric: filters.metric,
+      stackBy: filters.stackBy,
+      compare: filters.compare,
+      dailyBudgetTokens: filters.dailyBudgetM ? filters.dailyBudgetM * 1_000_000 : null,
+      palette
+    })
+    trendChart.setOption(trendOpt)
+  } else {
+    renderedTrendBuckets = []
+  }
+
+  if (payload.heatmap) {
+    const hmOpt = buildHeatmapOption(payload.heatmap, palette, filters.heatmapMetric)
+    heatmapChart.setOption(hmOpt)
+  }
 }
 
-watch([trendPoints, () => theme.mode], () => {
-  renderChart()
-})
+function handleTrendClick(params) {
+  if (!params || typeof params.dataIndex !== 'number') {
+    return
+  }
+  const row = renderedTrendBuckets[params.dataIndex]
+  if (!row) {
+    return
+  }
+  const stepMs = renderedTrendBucketUnit === 'hour' ? 60 * 60 * 1000 : 24 * 60 * 60 * 1000
+  const { params: baseParams } = filters.buildApiParams()
+  const drillParams = Object.assign({}, baseParams, {
+    from: formatBeijingIso(new Date(row.tsMs)),
+    to: formatBeijingIso(new Date(row.tsMs + stepMs))
+  })
+  const label = formatBucketLabel(row.ts, renderedTrendBucketUnit)
+  drill.openRequestsList(`趋势下钻 · ${label}`, drillParams)
+}
+
+function handleHeatmapClick(params) {
+  if (!params || !Array.isArray(params.value)) {
+    return
+  }
+  const hour = Number(params.value[0])
+  const yIdx = Number(params.value[1])
+  const dayOfWeek = 7 - yIdx // 1=Mon..7=Sun
+  const dayLabel = DAY_LABELS_TOP_DOWN[dayOfWeek - 1] || ''
+  const nextHr = (hour + 1) % 24
+  const slotTitle = `${dayLabel} ${String(hour).padStart(2, '0')}:00–${String(nextHr).padStart(2, '0')}:00`
+  const { params: baseParams } = filters.buildApiParams()
+  const matchSlot = (item) => {
+    const ms = Date.parse(item.ts || '')
+    if (Number.isNaN(ms)) {
+      return false
+    }
+    const bjt = new Date(ms + 8 * 60 * 60 * 1000)
+    const jsDay = bjt.getUTCDay()
+    const isoDay = jsDay === 0 ? 7 : jsDay
+    return isoDay === dayOfWeek && bjt.getUTCHours() === hour
+  }
+  drill.openRequestsList(`热力图下钻 · ${slotTitle}`, Object.assign({}, baseParams, { limit: 300 }), matchSlot)
+}
+
+function drillByDimension(dim, key) {
+  const { params: baseParams } = filters.buildApiParams()
+  const next = Object.assign({}, baseParams)
+  if (dim === 'model') {
+    next.models = key
+  } else if (dim === 'module') {
+    next.modules = key
+  } else if (dim === 'project') {
+    next.projects = key
+  }
+  const dimName = dim === 'model' ? '模型' : dim === 'module' ? '模块' : '项目'
+  drill.openRequestsList(`${dimName}下钻 · ${key}`, next)
+}
+
+async function loadStaticMeta() {
+  try {
+    const [m, h, s] = await Promise.all([
+      fetchMeta().catch(() => null),
+      fetchHealth().catch(() => null),
+      fetchSources().catch(() => null)
+    ])
+    if (m) {
+      meta.value = m
+    }
+    if (h) {
+      health.value = h
+    }
+    if (s && Array.isArray(s.items)) {
+      sources.value = s.items
+    }
+  } catch {
+    // Individual fallbacks handled above
+  }
+}
+
+async function loadDashboard() {
+  const { params, resolved } = filters.buildApiParams()
+  const res = await dashboardQuery.execute({
+    apiParams: params,
+    resolved,
+    metric: filters.metric,
+    stackBy: filters.stackBy,
+    compare: filters.compare,
+    breakdownMetric: filters.breakdownMetric,
+    heatmapMetric: filters.heatmapMetric,
+    heatmapAgg: filters.heatmapAgg
+  })
+  if (res) {
+    lastSyncedAt.value = formatBeijingDateTime(new Date())
+    await renderCharts()
+  }
+}
+
+async function refreshAll() {
+  await Promise.all([loadStaticMeta(), loadDashboard()])
+}
+
+function selectRange(id) {
+  filters.range = id
+}
+
+function selectMetric(id) {
+  filters.metric = id
+  if (id !== 'tokens' && id !== 'cost') {
+    filters.stackBy = 'tokenType'
+  }
+}
+
+function exportCsv() {
+  const payload = dashboardQuery.data.value
+  if (!payload) {
+    return
+  }
+  const lines = []
+  lines.push('# TokenPulse 用量报表（固定北京时间 Asia/Shanghai）')
+  lines.push(`# 统计范围,${escapeCsvCell(payload.resolved.subtitle)}`)
+  lines.push('')
+  lines.push('时间桶,请求数,总Token,未缓存输入,缓存读取,缓存写入,输出Token,估算费用(USD),缓存命中率')
+  const pts = payload.timeseries && Array.isArray(payload.timeseries.points)
+    ? payload.timeseries.points
+    : []
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]
+    lines.push([
+      p.ts,
+      p.requests,
+      p.totalTokens,
+      p.inputUncached,
+      p.cacheRead,
+      p.cacheWrite,
+      p.output,
+      p.costUsd,
+      p.cacheHitRate
+    ].map(escapeCsvCell).join(','))
+  }
+  lines.push('')
+  lines.push('模型,请求数,总Token,未缓存输入,缓存读取,缓存写入,输出Token,估算费用(USD),占比')
+  const models = payload.modelBreakdown && Array.isArray(payload.modelBreakdown.items)
+    ? payload.modelBreakdown.items
+    : []
+  for (let i = 0; i < models.length; i++) {
+    const m = models[i]
+    lines.push([
+      m.key,
+      m.requests,
+      m.totalTokens,
+      m.inputUncached,
+      m.cacheRead,
+      m.cacheWrite,
+      m.output,
+      m.costUsd,
+      m.share
+    ].map(escapeCsvCell).join(','))
+  }
+
+  const csv = `\uFEFF${lines.join('\n')}`
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `tokenpulse-report-${formatBeijingDate(new Date())}.csv`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
+let syncingFromRoute = false
+
+watch(
+  () => route.query,
+  (nextQuery) => {
+    const targetKey = queryKey(filters.toQuery())
+    const incomingKey = queryKey(nextQuery)
+    if (targetKey === incomingKey && dashboardQuery.data.value) {
+      return
+    }
+    syncingFromRoute = true
+    filters.applyQuery(nextQuery)
+    syncingFromRoute = false
+    loadDashboard()
+  },
+  { deep: true }
+)
+
+watch(
+  () => filters.snapshot(),
+  () => {
+    if (syncingFromRoute) {
+      return
+    }
+    const nextQuery = filters.toQuery()
+    if (queryKey(nextQuery) !== queryKey(route.query)) {
+      router.replace({ query: nextQuery })
+    }
+    loadDashboard()
+  },
+  { deep: true }
+)
+
+watch(
+  () => theme.mode,
+  () => {
+    renderCharts()
+  }
+)
+
+watch(
+  () => live.aggregateVersion,
+  () => {
+    refreshAll()
+  }
+)
 
 onMounted(async () => {
-  renderChart()
-  try {
-    health.value = await apiGet('/health')
-  } catch (err) {
-    healthError.value = err && err.message ? err.message : '无法连接本地后端服务'
+  syncingFromRoute = true
+  filters.applyQuery(route.query)
+  syncingFromRoute = false
+  await Promise.all([loadStaticMeta(), loadDashboard()])
+  if (live.events.length === 0) {
+    fetchRequests({ limit: 20, sort: 'ts', order: 'desc' })
+      .then((res) => {
+        if (res && Array.isArray(res.items)) {
+          live.seedEvents(res.items)
+        }
+      })
+      .catch(() => {})
   }
 })
 </script>
@@ -168,96 +624,194 @@ onMounted(async () => {
       <div>
         <h1 class="page-title">Token 用量总览</h1>
         <p class="page-sub">
-          统计范围 {{ activeRangeMeta.subtitle }} · 固定北京时间 ({{ health ? health.timezone : 'Asia/Shanghai' }})
+          统计范围 {{ resolvedRange.subtitle }} · 固定北京时间 ({{ meta.timezone || 'Asia/Shanghai' }})
+          <span v-if="lastSyncedAt"> · 更新于 {{ lastSyncedAt }}</span>
         </p>
       </div>
 
       <div class="controls">
         <div class="seg-group" role="group" aria-label="时间范围">
           <button
-            v-for="r in ranges"
+            v-for="r in rangeOptions"
             :key="r.id"
             type="button"
             class="seg-btn"
-            :class="{ active: activeRange === r.id }"
-            @click="activeRange = r.id"
+            :class="{ active: filters.range === r.id }"
+            @click="selectRange(r.id)"
           >
             {{ r.label }}
           </button>
         </div>
 
-        <button type="button" class="filter-btn" @click="showDemo = !showDemo">
-          {{ showDemo ? '示意预览中' : '当前为空态' }}
-          <span class="count-badge">{{ showDemo ? modelRows.length : 0 }}</span>
+        <button
+          type="button"
+          class="filter-btn"
+          :class="{ active: filterPanelOpen || filters.activeFilterCount > 0 }"
+          @click="filterPanelOpen = !filterPanelOpen"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" /></svg>
+          筛选
+          <span v-if="filters.activeFilterCount > 0" class="count-badge">{{ filters.activeFilterCount }}</span>
         </button>
 
-        <button type="button" class="primary-btn" disabled title="接入真实数据后可用">
+        <button
+          type="button"
+          class="icon-btn"
+          :disabled="dashboardQuery.loading.value"
+          title="重新查询数据"
+          @click="refreshAll"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
+        </button>
+
+        <button
+          type="button"
+          class="primary-btn"
+          :disabled="!dashboardQuery.data.value"
+          @click="exportCsv"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
           导出报表
         </button>
       </div>
     </div>
 
-    <!-- Demo Notice Strip -->
-    <div v-if="showDemo" class="demo-banner">
-      <span>当前展示 M0 首页布局示意数据，接入 M1–M3 日志采集后自动切换为本机真实统计。</span>
-      <button type="button" class="link-btn" @click="showDemo = false">切换真实空态</button>
+    <!-- Multi-Dimension Filter Drawer & Active Chips -->
+    <FilterBar
+      :open="filterPanelOpen"
+      :meta="meta"
+      @close="filterPanelOpen = false"
+    />
+
+    <!-- Error Notice -->
+    <div v-if="dashboardQuery.error.value" class="error-banner">
+      <span>加载统计数据失败：{{ dashboardQuery.error.value }}</span>
+      <button type="button" class="link-btn" @click="refreshAll">重试</button>
     </div>
 
     <!-- Row 1: 4 Hero KPI Cards -->
-    <div class="kpi-grid">
-      <article class="card kpi-card">
+    <div class="kpi-grid" :class="{ 'is-loading': dashboardQuery.loading.value && !metrics }">
+      <article
+        class="card kpi-card clickable"
+        :class="{ selected: filters.metric === 'tokens' }"
+        @click="selectMetric('tokens')"
+      >
         <div class="kpi-top">
           <span class="kpi-label">总 Token 用量</span>
           <span class="kpi-icon blue" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
           </span>
         </div>
-        <strong class="kpi-value">{{ kpis.total }}</strong>
+        <div class="kpi-mid">
+          <strong class="kpi-value">{{ metrics ? formatCompactTokens(metrics.totalTokens.value) : '—' }}</strong>
+          <svg v-if="kpiSparks.total.hasData" class="spark" viewBox="0 0 88 26" preserveAspectRatio="none" aria-hidden="true">
+            <path :d="kpiSparks.total.areaPath" fill="var(--badge-blue-bg)" />
+            <path :d="kpiSparks.total.linePath" fill="none" stroke="var(--in)" stroke-width="1.6" />
+          </svg>
+        </div>
         <div class="kpi-foot">
-          <span :class="showDemo ? 'delta-up' : 'delta-muted'">{{ kpis.delta }}</span>
-          <span v-if="showDemo" class="delta-label">较上一周期</span>
+          <span :class="deltaClass(metrics && metrics.totalTokens.changeRate)">
+            {{ metrics ? formatSignedPercent(metrics.totalTokens.changeRate) : '—' }}
+            <span class="delta-label">较上周期</span>
+          </span>
+          <span class="kpi-hint">
+            {{ metrics ? `${formatInteger(metrics.requests.value)} 次请求` : '' }}
+          </span>
         </div>
       </article>
 
-      <article class="card kpi-card">
+      <article
+        class="card kpi-card clickable"
+        :class="{ selected: filters.metric === 'inputUncached' }"
+        @click="selectMetric('inputUncached')"
+      >
         <div class="kpi-top">
-          <span class="kpi-label">输入 Token (Prompt)</span>
+          <span class="kpi-label">未缓存输入 (Prompt)</span>
           <span class="kpi-icon green" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
           </span>
         </div>
-        <strong class="kpi-value">{{ kpis.input }}</strong>
+        <div class="kpi-mid">
+          <strong class="kpi-value">{{ metrics ? formatCompactTokens(metrics.inputUncached.value) : '—' }}</strong>
+          <svg v-if="kpiSparks.input.hasData" class="spark" viewBox="0 0 88 26" preserveAspectRatio="none" aria-hidden="true">
+            <path :d="kpiSparks.input.areaPath" fill="var(--badge-green-bg)" />
+            <path :d="kpiSparks.input.linePath" fill="none" stroke="var(--out)" stroke-width="1.6" />
+          </svg>
+        </div>
         <div class="kpi-foot">
-          <span :class="showDemo ? 'delta-up' : 'delta-muted'">{{ kpis.delta }}</span>
-          <span v-if="showDemo" class="delta-label">较上一周期</span>
+          <span :class="deltaClass(metrics && metrics.inputUncached.changeRate)">
+            {{ metrics ? formatSignedPercent(metrics.inputUncached.changeRate) : '—' }}
+            <span class="delta-label">较上周期</span>
+          </span>
+          <span class="kpi-hint">
+            {{ metrics ? `总输入 ${formatCompactTokens(totalInputTokens)}` : '' }}
+          </span>
         </div>
       </article>
 
-      <article class="card kpi-card">
+      <article
+        class="card kpi-card clickable"
+        :class="{ selected: filters.metric === 'output' }"
+        @click="selectMetric('output')"
+      >
         <div class="kpi-top">
           <span class="kpi-label">输出 Token (Completion)</span>
           <span class="kpi-icon amber" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
           </span>
         </div>
-        <strong class="kpi-value">{{ kpis.output }}</strong>
+        <div class="kpi-mid">
+          <strong class="kpi-value">{{ metrics ? formatCompactTokens(metrics.output.value) : '—' }}</strong>
+          <svg v-if="kpiSparks.output.hasData" class="spark" viewBox="0 0 88 26" preserveAspectRatio="none" aria-hidden="true">
+            <path :d="kpiSparks.output.areaPath" fill="var(--badge-amber-bg)" />
+            <path :d="kpiSparks.output.linePath" fill="none" stroke="var(--cw)" stroke-width="1.6" />
+          </svg>
+        </div>
         <div class="kpi-foot">
-          <span :class="showDemo ? 'delta-up' : 'delta-muted'">{{ kpis.delta }}</span>
-          <span v-if="showDemo" class="delta-label">较上一周期</span>
+          <span :class="deltaClass(metrics && metrics.output.changeRate)">
+            {{ metrics ? formatSignedPercent(metrics.output.changeRate) : '—' }}
+            <span class="delta-label">较上周期</span>
+          </span>
+          <span class="kpi-hint">
+            {{ outputShare !== null ? `占总量 ${formatPercent(outputShare)}` : '' }}
+          </span>
         </div>
       </article>
 
-      <article class="card kpi-card">
+      <article
+        class="card kpi-card clickable"
+        :class="{ selected: filters.metric === 'cost' }"
+        @click="selectMetric('cost')"
+      >
         <div class="kpi-top">
-          <span class="kpi-label">预估费用</span>
+          <span class="kpi-label">估算费用 (USD)</span>
           <span class="kpi-icon red" aria-hidden="true">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l6 8 6-8" /><line x1="12" y1="12" x2="12" y2="21" /><line x1="7" y1="14" x2="17" y2="14" /><line x1="7" y1="18" x2="17" y2="18" /></svg>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23" /><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg>
           </span>
         </div>
-        <strong class="kpi-value">{{ kpis.cost }}</strong>
+        <div class="kpi-mid">
+          <strong class="kpi-value">{{ metrics ? formatUsd(metrics.costUsd.value) : '—' }}</strong>
+          <svg v-if="kpiSparks.cost.hasData" class="spark" viewBox="0 0 88 26" preserveAspectRatio="none" aria-hidden="true">
+            <path :d="kpiSparks.cost.areaPath" fill="var(--badge-red-bg)" />
+            <path :d="kpiSparks.cost.linePath" fill="none" stroke="var(--cost)" stroke-width="1.6" />
+          </svg>
+        </div>
         <div class="kpi-foot">
-          <span :class="showDemo ? 'delta-up' : 'delta-muted'">{{ kpis.costDelta }}</span>
-          <span v-if="showDemo" class="delta-label">较上一周期</span>
+          <span :class="deltaClass(metrics && metrics.costUsd.changeRate)">
+            {{ metrics ? formatSignedPercent(metrics.costUsd.changeRate) : '—' }}
+            <span class="delta-label">较上周期</span>
+          </span>
+          <RouterLink
+            v-if="unpricedRequests > 0"
+            class="unpriced-badge"
+            to="/pricing"
+            @click.stop
+          >
+            含 {{ formatInteger(unpricedRequests) }} 条未定价 →
+          </RouterLink>
+          <span v-else class="kpi-hint">
+            {{ dailyAvgCost !== null ? `日均 ${formatUsd(dailyAvgCost)}` : '' }}
+          </span>
         </div>
       </article>
     </div>
@@ -265,60 +819,462 @@ onMounted(async () => {
     <!-- Row 2: Main 2-Column Analytics -->
     <div class="main-grid">
       <article class="card panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Token 用量趋势（按天）</h2>
-          <div class="legend">
-            <span class="legend-item"><span class="sq" style="background:var(--in)"></span>输入 Token</span>
-            <span class="legend-item"><span class="sq" style="background:var(--out)"></span>输出 Token</span>
-            <span class="legend-item"><span class="dash"></span>日预算上限 6.0M</span>
+        <div class="panel-head wrap">
+          <div class="panel-title-group">
+            <h2 class="panel-title">
+              {{ filters.metric === 'cost' ? '费用趋势' : 'Token 用量趋势' }}（{{ resolvedRange.bucket === 'hour' ? '按小时' : '按天' }}）
+            </h2>
+            <div class="mini-tabs" role="tablist" aria-label="趋势指标">
+              <button
+                v-for="tab in metricTabs"
+                :key="tab.id"
+                type="button"
+                class="mini-tab"
+                :class="{ active: filters.metric === tab.id }"
+                @click="selectMetric(tab.id)"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="trend-toolbar">
+            <div v-if="filters.metric === 'tokens' || filters.metric === 'cost'" class="mini-seg">
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.stackBy === 'tokenType' }"
+                @click="filters.stackBy = 'tokenType'"
+              >
+                {{ filters.metric === 'cost' ? '合计' : '按类型' }}
+              </button>
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.stackBy === 'module' }"
+                @click="filters.stackBy = 'module'"
+              >
+                按模块
+              </button>
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.stackBy === 'model' }"
+                @click="filters.stackBy = 'model'"
+              >
+                按模型
+              </button>
+            </div>
+            <button
+              type="button"
+              class="pill-toggle"
+              :class="{ active: filters.compare }"
+              @click="filters.compare = !filters.compare"
+            >
+              对比上周期
+            </button>
           </div>
         </div>
-        <div v-show="showDemo" ref="chartRef" class="chart-box"></div>
-        <div v-if="!showDemo" class="empty-state">
-          <p>暂无采集数据，完成 M1 采集模块后将自动展示按天趋势柱状图。</p>
-          <button type="button" class="link-btn" @click="showDemo = true">恢复示意预览</button>
+
+        <div v-if="filters.metric === 'tokens' && filters.stackBy === 'tokenType'" class="legend">
+          <span class="legend-item"><span class="sq" style="background:var(--in)"></span>未缓存输入</span>
+          <span class="legend-item"><span class="sq" style="background:var(--cr)"></span>缓存读取</span>
+          <span class="legend-item"><span class="sq" style="background:var(--cw)"></span>缓存写入</span>
+          <span class="legend-item"><span class="sq" style="background:var(--out)"></span>输出 Token</span>
+          <span v-if="filters.dailyBudgetM && resolvedRange.bucket === 'day'" class="legend-item">
+            <span class="dash"></span>日预算上限 {{ filters.dailyBudgetM }}M
+          </span>
+          <span v-if="filters.compare" class="legend-item">
+            <span class="dash-muted"></span>上一周期
+          </span>
+        </div>
+
+        <div v-show="hasTimeseriesData" ref="trendChartRef" class="chart-box"></div>
+        <div v-if="!hasTimeseriesData" class="empty-state">
+          <p>{{ dashboardQuery.loading.value ? '正在查询本地统计...' : '当前筛选范围内暂无用量记录' }}</p>
+          <button
+            v-if="!dashboardQuery.loading.value && filters.activeFilterCount > 0"
+            type="button"
+            class="link-btn"
+            @click="filters.resetDimensionFilters()"
+          >
+            清空筛选条件
+          </button>
         </div>
       </article>
 
+      <!-- Right: Model Share -->
       <article class="card panel">
         <div class="panel-head">
           <h2 class="panel-title">各模型用量占比</h2>
-          <RouterLink class="link-action" to="/pricing">查看全部</RouterLink>
-        </div>
-
-        <div v-if="modelRows.length" class="model-list">
-          <div v-for="m in modelRows" :key="m.name" class="model-row">
-            <span class="model-name">{{ m.name }}</span>
-            <div class="bar-track">
-              <div class="bar-fill" :style="{ width: `${m.barWidth}%`, background: m.colorVar }"></div>
+          <div class="panel-right-tools">
+            <div class="mini-seg">
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.breakdownMetric === 'tokens' }"
+                @click="filters.breakdownMetric = 'tokens'"
+              >
+                Token
+              </button>
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.breakdownMetric === 'cost' }"
+                @click="filters.breakdownMetric = 'cost'"
+              >
+                费用
+              </button>
             </div>
-            <span class="model-pct">{{ m.pct.toFixed(1) }}%</span>
+            <RouterLink class="link-action" to="/pricing">价格表</RouterLink>
           </div>
         </div>
-        <div v-else class="empty-state">
-          <p>暂无模型用量记录</p>
+
+        <div v-if="modelRows.rows.length" class="model-list" :class="{ scrollable: modelsExpanded }">
+          <div
+            v-for="m in modelRows.rows"
+            :key="m.key"
+            class="model-row-wrap"
+            :class="{ selected: !m.isOther && filters.models.includes(m.key) }"
+          >
+            <button
+              type="button"
+              class="model-row clickable"
+              :title="m.isOther ? '点击展开全部模型' : `${m.name} · ${formatCompactTokens(m.tokens)} tokens · ${formatUsd(m.costUsd)} · ${formatInteger(m.requests)} 次请求`"
+              @click="m.isOther ? (modelsExpanded = true) : filters.toggleModel(m.key)"
+            >
+              <span class="model-name mono" :class="{ 'other-link': m.isOther }">{{ m.name }}</span>
+              <div class="bar-track">
+                <div class="bar-fill" :style="{ width: `${m.barWidth}%`, background: m.colorVar }"></div>
+              </div>
+              <span class="model-pct">{{ m.pct.toFixed(1) }}%</span>
+            </button>
+            <button
+              v-if="!m.isOther"
+              type="button"
+              class="drill-mini-btn"
+              title="下钻查看该模型请求明细"
+              @click="drillByDimension('model', m.key)"
+            >
+              ↗
+            </button>
+          </div>
+        </div>
+        <div v-else class="empty-state compact">
+          <p>{{ dashboardQuery.loading.value ? '加载中...' : '暂无模型记录' }}</p>
         </div>
 
         <div class="panel-foot">
-          <span>共 {{ modelRows.length }} 个模型在用</span>
-          <span>合计 <strong>{{ kpis.total }}</strong></span>
+          <span class="foot-left">
+            共 {{ modelRows.totalCount }} 个模型在用
+            <button
+              v-if="modelRows.totalCount > 5"
+              type="button"
+              class="link-btn"
+              @click="modelsExpanded = !modelsExpanded"
+            >
+              {{ modelsExpanded ? '收起' : '展开全部' }}
+            </button>
+          </span>
+          <span>合计 <strong>{{ modelRows.totalLabel }}</strong></span>
         </div>
       </article>
     </div>
 
-    <!-- Local Engine Health Strip -->
-    <article class="card health-card">
-      <div class="health-head">
-        <span class="health-title">本地运行状态</span>
-        <span class="health-badge" :class="{ ok: health && health.status === 'ok', err: !!healthError }">
-          {{ healthError ? '后端未连接' : (health ? `运行正常 · DuckDB V${health.schemaVersion}` : '检查中...') }}
+    <!-- Row 3: Modules, Cache Efficiency, Projects -->
+    <div class="three-grid">
+      <!-- Local Modules -->
+      <article class="card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">本地模块分布</h2>
+          <span class="panel-sub">点击按模块筛选</span>
+        </div>
+        <div v-if="moduleRows.length" class="module-list">
+          <div
+            v-for="mod in moduleRows"
+            :key="mod.key"
+            class="module-item"
+            :class="{ selected: filters.modules.includes(mod.key) }"
+          >
+            <div class="module-top">
+              <button type="button" class="plain-item-btn mono" @click="filters.toggleModule(mod.key)">
+                <strong>{{ mod.key }}</strong>
+              </button>
+              <span class="module-meta">
+                <span>{{ formatCompactTokens(mod.tokens) }}</span>
+                <span>{{ formatUsd(mod.costUsd) }}</span>
+                <button
+                  type="button"
+                  class="drill-mini-btn"
+                  title="下钻查看该模块请求明细"
+                  @click="drillByDimension('module', mod.key)"
+                >
+                  ↗
+                </button>
+              </span>
+            </div>
+            <div class="seg-bar" @click="filters.toggleModule(mod.key)">
+              <span :style="{ width: `${mod.inW}%`, background: 'var(--in)' }"></span>
+              <span :style="{ width: `${mod.crW}%`, background: 'var(--cr)' }"></span>
+              <span :style="{ width: `${mod.cwW}%`, background: 'var(--cw)' }"></span>
+              <span :style="{ width: `${mod.outW}%`, background: 'var(--out)' }"></span>
+            </div>
+          </div>
+        </div>
+        <div v-else class="empty-state compact">
+          <p>暂无模块用量</p>
+        </div>
+        <div class="panel-foot push-bottom">
+          <span>{{ enabledSourceCount }} 个数据源已启用</span>
+          <RouterLink class="link-action" to="/sources">管理数据源</RouterLink>
+        </div>
+      </article>
+
+      <!-- Cache Efficiency -->
+      <article class="card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">缓存与会话效率</h2>
+          <span class="panel-sub">缓存读 / 总输入</span>
+        </div>
+        <div class="cache-grid">
+          <div class="mini-stat">
+            <span class="k">缓存命中率</span>
+            <span class="v">{{ metrics ? formatPercent(metrics.cacheHitRate.value) : '—' }}</span>
+            <span class="s" :class="deltaClass(metrics && metrics.cacheHitRate.changeRate, true)">
+              {{ metrics ? `较上周期 ${formatSignedPercent(metrics.cacheHitRate.changeRate)}` : '—' }}
+            </span>
+          </div>
+          <div class="mini-stat">
+            <span class="k">活跃会话</span>
+            <span class="v">{{ metrics ? formatInteger(metrics.sessions.value) : '—' }}</span>
+            <span class="s">
+              {{ metrics ? `${formatInteger(metrics.requests.value)} 次调用` : '—' }}
+            </span>
+          </div>
+          <div class="mini-stat">
+            <span class="k">缓存读取</span>
+            <span class="v">{{ metrics ? formatCompactTokens(metrics.cacheRead.value) : '—' }}</span>
+            <span class="s">
+              {{ totalInputTokens > 0 && metrics ? `占输入 ${formatPercent(metrics.cacheRead.value / totalInputTokens)}` : '—' }}
+            </span>
+          </div>
+          <div class="mini-stat">
+            <span class="k">缓存写入</span>
+            <span class="v">{{ metrics ? formatCompactTokens(metrics.cacheWrite.value) : '—' }}</span>
+            <span class="s">
+              {{ totalInputTokens > 0 && metrics ? `占输入 ${formatPercent(metrics.cacheWrite.value / totalInputTokens)}` : '—' }}
+            </span>
+          </div>
+        </div>
+        <div class="panel-foot push-bottom">
+          <span>
+            {{ unpricedRequests > 0 ? `未定价请求：${formatInteger(unpricedRequests)} 条` : '所选范围请求已全部匹配价格' }}
+          </span>
+          <RouterLink class="link-action" to="/pricing">
+            {{ unpricedRequests > 0 ? '去补充单价' : '查看价格表' }}
+          </RouterLink>
+        </div>
+      </article>
+
+      <!-- Project Distribution -->
+      <article class="card panel">
+        <div class="panel-head">
+          <h2 class="panel-title">项目分布</h2>
+          <span class="panel-sub">点击按项目筛选</span>
+        </div>
+        <div v-if="projectRows.rows.length" class="project-list" :class="{ scrollable: projectsExpanded }">
+          <div
+            v-for="proj in projectRows.rows"
+            :key="proj.key"
+            class="project-item"
+            :class="{ selected: filters.projects.includes(proj.key) }"
+          >
+            <div class="module-top">
+              <button
+                type="button"
+                class="plain-item-btn project-name"
+                :title="proj.key"
+                @click="filters.toggleProject(proj.key)"
+              >
+                {{ proj.key }}
+              </button>
+              <span class="module-meta">
+                <span>{{ formatCompactTokens(proj.tokens) }}</span>
+                <span>{{ formatUsd(proj.costUsd) }}</span>
+                <button
+                  type="button"
+                  class="drill-mini-btn"
+                  title="下钻查看该项目请求明细"
+                  @click="drillByDimension('project', proj.key)"
+                >
+                  ↗
+                </button>
+              </span>
+            </div>
+            <div class="bar-track thin" @click="filters.toggleProject(proj.key)">
+              <div class="bar-fill" :style="{ width: `${proj.barWidth}%`, background: 'var(--in)' }"></div>
+            </div>
+          </div>
+        </div>
+        <div v-else class="empty-state compact">
+          <p>暂无项目统计</p>
+        </div>
+        <div class="panel-foot push-bottom">
+          <span class="foot-left">
+            共 {{ projectRows.totalCount }} 个项目
+            <button
+              v-if="projectRows.totalCount > 5"
+              type="button"
+              class="link-btn"
+              @click="projectsExpanded = !projectsExpanded"
+            >
+              {{ projectsExpanded ? '收起' : '展开全部' }}
+            </button>
+          </span>
+          <button
+            v-if="filters.projects.length > 0"
+            type="button"
+            class="link-btn"
+            @click="filters.projects = []"
+          >
+            清除项目筛选
+          </button>
+          <span v-else class="panel-sub">按工作目录自动归类</span>
+        </div>
+      </article>
+    </div>
+
+    <!-- Row 3.5: Anomaly Detection -->
+    <AnomalyCard />
+
+    <!-- Row 4: 7x24 Activity Heatmap + Live Tail -->
+    <div class="split-grid">
+      <article class="card panel">
+        <div class="panel-head wrap">
+          <div>
+            <h2 class="panel-title">活跃时段热力图（星期 × 小时 · 北京时间）</h2>
+            <p class="panel-sub inline-sub">
+              <template v-if="heatmapPeak">
+                高峰时段：{{ heatmapPeak.dayLabel }} {{ String(heatmapPeak.hour).padStart(2, '0') }}:00–{{ String((heatmapPeak.hour + 1) % 24).padStart(2, '0') }}:00（{{
+                  filters.heatmapMetric === 'cost'
+                    ? formatUsd(heatmapPeak.value)
+                    : filters.heatmapMetric === 'requests'
+                      ? `${formatInteger(heatmapPeak.value)} 次`
+                      : formatCompactTokens(heatmapPeak.value)
+                }}）· 点击格子可下钻
+              </template>
+              <template v-else>当前筛选范围内暂无活跃分布</template>
+            </p>
+          </div>
+
+          <div class="trend-toolbar">
+            <div class="mini-seg">
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.heatmapMetric === 'tokens' }"
+                @click="filters.heatmapMetric = 'tokens'"
+              >
+                Token
+              </button>
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.heatmapMetric === 'cost' }"
+                @click="filters.heatmapMetric = 'cost'"
+              >
+                费用
+              </button>
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.heatmapMetric === 'requests' }"
+                @click="filters.heatmapMetric = 'requests'"
+              >
+                请求数
+              </button>
+            </div>
+            <div class="mini-seg">
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.heatmapAgg === 'sum' }"
+                @click="filters.heatmapAgg = 'sum'"
+              >
+                累计
+              </button>
+              <button
+                type="button"
+                class="mini-seg-btn"
+                :class="{ active: filters.heatmapAgg === 'avg' }"
+                @click="filters.heatmapAgg = 'avg'"
+              >
+                均值
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div ref="heatmapChartRef" class="heatmap-box"></div>
+
+        <div class="hm-legend">
+          <span>点击趋势柱或热力格均可下钻到原始日志行</span>
+          <span class="hm-scale">
+            <span>低</span>
+            <span class="hm-dot" style="background:var(--h0)"></span>
+            <span class="hm-dot" style="background:var(--h1)"></span>
+            <span class="hm-dot" style="background:var(--h2)"></span>
+            <span class="hm-dot" style="background:var(--h3)"></span>
+            <span class="hm-dot" style="background:var(--h4)"></span>
+            <span class="hm-dot" style="background:var(--h5)"></span>
+            <span>高</span>
+          </span>
+        </div>
+      </article>
+
+      <LiveTail :max-rows="10" compact />
+    </div>
+
+    <!-- Row 5: Local Data Sources Summary -->
+    <div class="sources-section">
+      <div class="section-bar">
+        <span class="section-label">
+          本地数据源状态
+          <span v-if="health" class="health-inline">
+            · DuckDB V{{ health.schemaVersion }} · {{ totalSourceErrors > 0 ? `${formatInteger(totalSourceErrors)} 行解析跳过/异常` : '运行正常' }}
+          </span>
         </span>
+        <RouterLink class="link-action" to="/sources">查看详情与重新扫描 →</RouterLink>
       </div>
-      <div v-if="health && health.tables" class="table-chips">
-        <span v-for="t in health.tables" :key="t" class="chip mono">{{ t }}</span>
+      <div class="sources-grid">
+        <article v-for="s in sources" :key="s.module" class="card source-card">
+          <div class="source-top">
+            <span class="source-name mono">{{ s.module }}</span>
+            <span class="source-state" :class="s.enabled ? 'active' : 'idle'">
+              <span class="state-dot"></span>
+              {{ s.enabled ? (s.db ? '只读轮询' : '监听中') : '已禁用' }}
+            </span>
+          </div>
+          <div class="source-path mono" :title="s.db || (s.roots && s.roots.join(', '))">
+            {{ s.db || (s.roots && s.roots[0]) || '未配置路径' }}
+          </div>
+          <div class="source-stats">
+            <div>
+              <div class="sk">事件</div>
+              <div class="sv">{{ formatInteger(s.parsedEvents) }}</div>
+            </div>
+            <div>
+              <div class="sk">文件</div>
+              <div class="sv">{{ formatInteger(s.totalFiles) }}</div>
+            </div>
+            <div>
+              <div class="sk">解析异常</div>
+              <div class="sv" :class="{ warn: s.parseErrors > 0 }">{{ formatInteger(s.parseErrors) }}</div>
+            </div>
+          </div>
+        </article>
       </div>
-      <p v-else-if="healthError" class="err-msg">{{ healthError }}</p>
-    </article>
+    </div>
   </section>
 </template>
 
@@ -372,7 +1328,7 @@ onMounted(async () => {
   border: 0;
   background: transparent;
   color: var(--text2);
-  padding: 6px 13px;
+  padding: 6px 12px;
   border-radius: 6px;
   font-size: 12.5px;
   font-weight: 500;
@@ -399,6 +1355,29 @@ onMounted(async () => {
   box-shadow: var(--shadow);
 }
 
+.filter-btn.active {
+  border-color: var(--brand);
+  color: var(--brand-text);
+}
+
+.icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow);
+}
+
+.icon-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+
 .count-badge {
   display: inline-flex;
   align-items: center;
@@ -420,25 +1399,32 @@ onMounted(async () => {
   border: 0;
   background: var(--brand);
   color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-size: 12.5px;
   font-weight: 600;
 }
 
+.primary-btn:hover:not(:disabled) {
+  background: var(--brand-hover);
+}
+
 .primary-btn:disabled {
-  opacity: 0.72;
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
-.demo-banner {
+.error-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 9px 14px;
-  border-radius: 9px;
-  background: var(--brand-soft);
-  color: var(--brand-text);
-  font-size: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--badge-red-bg);
+  color: var(--badge-red-fg);
+  font-size: 12.5px;
 }
 
 .link-btn {
@@ -446,6 +1432,7 @@ onMounted(async () => {
   background: transparent;
   color: var(--brand-text);
   font-weight: 600;
+  font-size: 12px;
   padding: 0;
 }
 
@@ -462,6 +1449,10 @@ onMounted(async () => {
   gap: 16px;
 }
 
+.kpi-grid.is-loading {
+  opacity: 0.72;
+}
+
 @media (max-width: 960px) {
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -469,16 +1460,30 @@ onMounted(async () => {
 }
 
 .kpi-card {
-  padding: 20px 22px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.kpi-card.clickable {
+  cursor: pointer;
+}
+
+.kpi-card.clickable:hover {
+  border-color: var(--border2);
+}
+
+.kpi-card.selected {
+  border-color: var(--brand);
 }
 
 .kpi-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
 .kpi-label {
@@ -494,6 +1499,7 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .kpi-icon.blue { background: var(--badge-blue-bg); color: var(--badge-blue-fg); }
@@ -501,28 +1507,63 @@ onMounted(async () => {
 .kpi-icon.amber { background: var(--badge-amber-bg); color: var(--badge-amber-fg); }
 .kpi-icon.red { background: var(--badge-red-bg); color: var(--badge-red-fg); }
 
+.kpi-mid {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .kpi-value {
-  font-size: 31px;
+  font-size: 30px;
   font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.1;
+}
+
+.spark {
+  width: 78px;
+  height: 26px;
+  flex-shrink: 0;
 }
 
 .kpi-foot {
   font-size: 12px;
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .delta-up {
-  color: var(--cost);
+  color: var(--delta-up);
+  font-weight: 600;
+}
+
+.delta-down {
+  color: var(--delta-down);
   font-weight: 600;
 }
 
 .delta-muted,
 .delta-label {
   color: var(--text3);
+  font-weight: 400;
+}
+
+.kpi-hint {
+  color: var(--text3);
+  font-size: 11.5px;
+}
+
+.unpriced-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--badge-amber-fg);
+  background: var(--badge-amber-bg);
+  padding: 1px 7px;
+  border-radius: 999px;
 }
 
 .main-grid {
@@ -548,13 +1589,110 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+}
+
+.panel-head.wrap {
+  flex-wrap: wrap;
+}
+
+.panel-title-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .panel-title {
   margin: 0;
   font-size: 15px;
   font-weight: 650;
+}
+
+.panel-sub {
+  font-size: 12px;
+  color: var(--text3);
+}
+
+.inline-sub {
+  margin: 3px 0 0;
+}
+
+.panel-right-tools,
+.trend-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mini-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.mini-tab {
+  border: 0;
+  background: transparent;
+  color: var(--text3);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.mini-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.mini-tab.active {
+  background: var(--brand-soft);
+  color: var(--brand-text);
+  font-weight: 600;
+}
+
+.mini-seg {
+  display: inline-flex;
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+}
+
+.mini-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text2);
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+}
+
+.mini-seg-btn.active {
+  background: var(--surface);
+  color: var(--brand-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.pill-toggle {
+  border: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--text2);
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.pill-toggle.active {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-text);
+  font-weight: 600;
 }
 
 .link-action {
@@ -566,9 +1704,11 @@ onMounted(async () => {
 .legend {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 14px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text2);
+  margin-bottom: 4px;
 }
 
 .legend-item {
@@ -585,14 +1725,25 @@ onMounted(async () => {
 }
 
 .dash {
-  width: 16px;
+  width: 15px;
   border-top: 2px dashed var(--crit);
+  display: inline-block;
+}
+
+.dash-muted {
+  width: 15px;
+  border-top: 2px dashed var(--text3);
   display: inline-block;
 }
 
 .chart-box {
   width: 100%;
   height: 270px;
+}
+
+.heatmap-box {
+  width: 100%;
+  height: 218px;
 }
 
 .empty-state {
@@ -605,23 +1756,114 @@ onMounted(async () => {
   color: var(--text3);
 }
 
+.empty-state.compact {
+  min-height: 140px;
+}
+
 .model-list {
   display: flex;
   flex-direction: column;
-  gap: 17px;
+  gap: 10px;
   flex: 1;
   justify-content: center;
 }
 
-.model-row {
-  display: grid;
-  grid-template-columns: 118px minmax(0, 1fr) 48px;
+.model-list.scrollable {
+  justify-content: flex-start;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.other-link {
+  color: var(--brand-text);
+}
+
+.foot-left {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+
+.model-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding-right: 4px;
+}
+
+.model-row-wrap:hover {
+  background: var(--hover);
+}
+
+.model-row-wrap.selected {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+}
+
+.model-row {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 5px 6px;
+  border-radius: 8px;
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) 46px;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+}
+
+.model-row:disabled {
+  cursor: default;
+}
+
+.drill-mini-btn {
+  width: 22px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text3);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.drill-mini-btn:hover {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--brand-text);
+}
+
+.plain-item-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  min-width: 0;
+}
+
+.split-grid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 1024px) {
+  .split-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .model-name {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -635,6 +1877,10 @@ onMounted(async () => {
   overflow: hidden;
 }
 
+.bar-track.thin {
+  height: 6px;
+}
+
 .bar-fill {
   height: 100%;
   border-radius: 999px;
@@ -642,77 +1888,274 @@ onMounted(async () => {
 
 .model-pct {
   text-align: right;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text2);
 }
 
 .panel-foot {
-  margin-top: 18px;
-  padding-top: 14px;
+  margin-top: 16px;
+  padding-top: 12px;
   border-top: 1px solid var(--divider);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
   color: var(--text3);
+}
+
+.panel-foot.push-bottom {
+  margin-top: auto;
 }
 
 .panel-foot strong {
   color: var(--text);
 }
 
-.health-card {
-  padding: 14px 18px;
+.three-grid {
+  display: grid;
+  grid-template-columns: 1.1fr 1.05fr 1.1fr;
+  gap: 16px;
+}
+
+@media (max-width: 1024px) {
+  .three-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.module-list,
+.project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.project-list.scrollable {
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.module-item,
+.project-item {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 6px 8px;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+
+.module-item:hover,
+.project-item:hover {
+  background: var(--hover);
+}
+
+.module-item.selected,
+.project-item.selected {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+}
+
+.module-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.project-name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.module-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text2);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.seg-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--track);
+  display: flex;
+  overflow: hidden;
+  gap: 1px;
+}
+
+.cache-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.mini-stat {
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mini-stat .k {
+  font-size: 11.5px;
+  color: var(--text3);
+}
+
+.mini-stat .v {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mini-stat .s {
+  font-size: 11px;
+  color: var(--text3);
+}
+
+.hm-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--text3);
+}
+
+.hm-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hm-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.sources-section {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.health-head {
+.section-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
-.health-title {
-  font-size: 13px;
-  font-weight: 600;
+.section-label {
+  font-size: 13.5px;
+  font-weight: 650;
 }
 
-.health-badge {
+.health-inline {
   font-size: 12px;
+  font-weight: 400;
   color: var(--text3);
 }
 
-.health-badge.ok {
-  color: var(--good);
-  font-weight: 600;
+.sources-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
 }
 
-.health-badge.err {
-  color: var(--crit);
-  font-weight: 600;
+@media (max-width: 960px) {
+  .sources-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-.table-chips {
+.source-card {
+  padding: 14px 16px;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
 }
 
-.chip {
-  font-size: 11.5px;
-  color: var(--text2);
-  background: var(--subtle);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 3px 8px;
+.source-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.err-msg {
-  margin: 0;
-  color: var(--crit);
-  font-size: 12px;
+.source-name {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.source-state {
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.source-state.active {
+  color: var(--badge-green-fg);
+}
+
+.source-state.idle {
+  color: var(--text3);
+}
+
+.state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.source-path {
+  font-size: 11px;
+  color: var(--text3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.source-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+
+.source-stats .sk {
+  font-size: 10.5px;
+  color: var(--text3);
+}
+
+.source-stats .sv {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.source-stats .sv.warn {
+  color: var(--badge-amber-fg);
 }
 </style>

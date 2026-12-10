@@ -1,10 +1,12 @@
 package dev.tokenpulse.api;
 
+import dev.tokenpulse.anomaly.AnomalyDetector;
 import dev.tokenpulse.config.SourceProperties;
 import dev.tokenpulse.config.TokenPulseProperties;
 import dev.tokenpulse.ingest.FileIngestRunner;
 import dev.tokenpulse.ingest.PollingScheduler;
 import dev.tokenpulse.ingest.ReconcileScanner;
+import dev.tokenpulse.live.SseHub;
 import dev.tokenpulse.pricing.PricingService;
 import dev.tokenpulse.pricing.PricingTable;
 import dev.tokenpulse.store.AggregateRepository;
@@ -34,6 +36,8 @@ public class SourceController {
     private final FileIngestRunner ingestRunner;
     private final ReconcileScanner reconcileScanner;
     private final PollingScheduler pollingScheduler;
+    private final SseHub sseHub;
+    private final AnomalyDetector anomalyDetector;
 
     public SourceController(
             AggregateRepository aggregateRepository,
@@ -41,13 +45,17 @@ public class SourceController {
             PricingService pricingService,
             FileIngestRunner ingestRunner,
             ReconcileScanner reconcileScanner,
-            PollingScheduler pollingScheduler) {
+            PollingScheduler pollingScheduler,
+            SseHub sseHub,
+            AnomalyDetector anomalyDetector) {
         this.aggregateRepository = aggregateRepository;
         this.properties = properties;
         this.pricingService = pricingService;
         this.ingestRunner = ingestRunner;
         this.reconcileScanner = reconcileScanner;
         this.pollingScheduler = pollingScheduler;
+        this.sseHub = sseHub;
+        this.anomalyDetector = anomalyDetector;
     }
 
     @GetMapping("/sources")
@@ -101,6 +109,8 @@ public class SourceController {
         reconcileScanner.reconcileNow();
         pollingScheduler.pollAllNow();
         ingestRunner.awaitIdleAndFlush();
+        sseHub.publishSourceStatus(Map.of("phase", "rescanned", "module", module, "resetFiles", resetFiles));
+        sseHub.publishAggregatesRebuilt("rescan:" + module);
         return Map.of("module", module, "resetFiles", resetFiles, "status", "rescanned");
     }
 
@@ -118,6 +128,8 @@ public class SourceController {
     @PutMapping("/pricing")
     public Map<String, Object> updatePricing(@RequestBody PricingTable table) throws IOException, SQLException {
         PricingService.RecomputeResult result = pricingService.saveAndRecompute(table);
+        anomalyDetector.scheduleUnpricedAndQualityRefresh();
+        sseHub.publishAggregatesRebuilt("pricing-updated");
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("version", result.pricing().version());
         res.put("rules", result.pricing().rules());

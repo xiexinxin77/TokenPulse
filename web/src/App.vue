@@ -1,7 +1,13 @@
 <script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import CommandPalette from './components/CommandPalette.vue'
+import DrillDrawer from './components/DrillDrawer.vue'
+import { useLiveStore } from './stores/live'
 import { useThemeStore } from './stores/theme'
 
 const theme = useThemeStore()
+const live = useLiveStore()
+const paletteOpen = ref(false)
 
 const navItems = [
   { to: '/overview', label: '总览' },
@@ -10,6 +16,30 @@ const navItems = [
   { to: '/sources', label: '数据源' },
   { to: '/pricing', label: '价格表' }
 ]
+
+const liveStatusText = computed(() => {
+  if (live.status === 'connected') return '实时监听'
+  if (live.status === 'paused') return '实时已暂停'
+  if (live.status === 'reconnecting') return 'SSE 重连中'
+  return '仅本地运行'
+})
+
+function onGlobalKeydown(e) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    paletteOpen.value = !paletteOpen.value
+  }
+}
+
+onMounted(() => {
+  live.start()
+  window.addEventListener('keydown', onGlobalKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
+  live.stop()
+})
 </script>
 
 <template>
@@ -35,10 +65,17 @@ const navItems = [
         </nav>
 
         <div class="actions">
-          <span class="pill">
-            <span class="dot"></span>
-            仅本地运行
-          </span>
+          <button type="button" class="cmd-btn" title="快速搜索与命令 (⌘K)" @click="paletteOpen = true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+            <span>搜索</span>
+            <kbd class="cmd-kbd">⌘K</kbd>
+          </button>
+
+          <RouterLink to="/sources" class="pill" :title="`SSE 状态：${liveStatusText}`">
+            <span class="dot" :class="live.status"></span>
+            {{ liveStatusText }}
+          </RouterLink>
+
           <div class="theme-switch" role="group" aria-label="主题切换">
             <button
               v-for="opt in theme.options"
@@ -64,6 +101,9 @@ const navItems = [
       <span>TokenPulse · 仅本地运行 · 127.0.0.1 · 固定北京时间 (Asia/Shanghai)</span>
       <span>日志内容不会离开本机</span>
     </footer>
+
+    <DrillDrawer />
+    <CommandPalette :open="paletteOpen" @close="paletteOpen = false" />
   </div>
 </template>
 
@@ -90,7 +130,7 @@ const navItems = [
   min-height: 56px;
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 20px;
 }
 
 .brand {
@@ -159,6 +199,34 @@ const navItems = [
   gap: 10px;
 }
 
+.cmd-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.cmd-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.cmd-kbd {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  color: var(--text3);
+}
+
 .pill {
   height: 30px;
   padding: 0 10px;
@@ -172,11 +240,24 @@ const navItems = [
   font-size: 12px;
 }
 
+.pill:hover {
+  background: var(--hover);
+}
+
 .dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--out);
+}
+
+.dot.reconnecting {
+  background: var(--warn);
+}
+
+.dot.paused,
+.dot.disconnected {
+  background: var(--neutral-bar);
 }
 
 .theme-switch {

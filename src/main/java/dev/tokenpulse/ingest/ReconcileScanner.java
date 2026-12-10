@@ -2,6 +2,7 @@ package dev.tokenpulse.ingest;
 
 import dev.tokenpulse.config.SourceProperties;
 import dev.tokenpulse.config.TokenPulseProperties;
+import dev.tokenpulse.live.SseHub;
 import dev.tokenpulse.source.SourceAdapter;
 import dev.tokenpulse.source.SourceRoot;
 import dev.tokenpulse.store.SourceFileRepository;
@@ -42,6 +43,7 @@ public class ReconcileScanner {
     private final SourceFileRepository sourceFileRepository;
     private final FileIngestRunner ingestRunner;
     private final FileWatcher fileWatcher;
+    private final SseHub sseHub;
     private final ScheduledExecutorService scheduler;
 
     public ReconcileScanner(
@@ -49,12 +51,14 @@ public class ReconcileScanner {
             TokenPulseProperties properties,
             SourceFileRepository sourceFileRepository,
             FileIngestRunner ingestRunner,
-            FileWatcher fileWatcher) {
+            FileWatcher fileWatcher,
+            SseHub sseHub) {
         this.adapters = adapters;
         this.properties = properties;
         this.sourceFileRepository = sourceFileRepository;
         this.ingestRunner = ingestRunner;
         this.fileWatcher = fileWatcher;
+        this.sseHub = sseHub;
         this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "tokenpulse-reconcile");
             t.setDaemon(true);
@@ -110,6 +114,11 @@ public class ReconcileScanner {
 
         // Sort newest mtime first so recent days appear earliest during initial backfill (Section 6).
         discovered.sort(Comparator.comparing(DiscoveredFile::mtime).reversed());
+        if (!discovered.isEmpty()) {
+            sseHub.publishSourceStatus(Map.of(
+                    "phase", "reconciling",
+                    "discoveredFiles", discovered.size()));
+        }
         for (DiscoveredFile df : discovered) {
             ingestRunner.submit(df.adapter(), df.path());
         }

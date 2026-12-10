@@ -20,21 +20,21 @@ echarts.use([
   CanvasRenderer
 ])
 
-export function useChart(containerRef) {
+export function useChart(containerRef, options) {
+  const opts = options || {}
   const chart = shallowRef(null)
   let resizeObserver = null
+  let pendingOption = null
 
-  function setOption(option) {
-    if (chart.value && option) {
-      chart.value.setOption(option, true)
+  function ensureChart() {
+    if (chart.value || !containerRef.value) {
+      return chart.value
     }
-  }
-
-  onMounted(() => {
-    if (!containerRef.value) {
-      return
+    const instance = echarts.init(containerRef.value)
+    if (typeof opts.onClick === 'function') {
+      instance.on('click', opts.onClick)
     }
-    chart.value = echarts.init(containerRef.value)
+    chart.value = instance
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
         if (chart.value) {
@@ -42,6 +42,28 @@ export function useChart(containerRef) {
         }
       })
       resizeObserver.observe(containerRef.value)
+    }
+    return instance
+  }
+
+  function setOption(option) {
+    pendingOption = option || null
+    const instance = ensureChart()
+    if (instance && option) {
+      instance.setOption(option, true)
+    }
+  }
+
+  function resize() {
+    if (chart.value) {
+      chart.value.resize()
+    }
+  }
+
+  onMounted(() => {
+    const instance = ensureChart()
+    if (instance && pendingOption) {
+      instance.setOption(pendingOption, true)
     }
   })
 
@@ -56,5 +78,5 @@ export function useChart(containerRef) {
     }
   })
 
-  return { chart, setOption }
+  return { chart, setOption, resize }
 }
