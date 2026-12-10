@@ -211,11 +211,17 @@ onBeforeUnmount(() => {
                   <span class="req-time mono">{{ formatBeijingDateTime(r.ts) }}</span>
                 </div>
                 <div class="req-toks mono">
-                  <span>总 {{ formatCompactTokens(r.totalTokens) }}</span>
-                  <span>入 {{ formatCompactTokens(r.inputUncached) }}</span>
-                  <span>缓读 {{ formatCompactTokens(r.cacheRead) }}</span>
-                  <span>缓写 {{ formatCompactTokens(r.cacheWrite) }}</span>
-                  <span>出 {{ formatCompactTokens(r.output) }}</span>
+                  <span class="tot">总 {{ formatCompactTokens(r.totalTokens) }}</span>
+                  <span><i style="background:var(--in)"></i>入 {{ formatCompactTokens(r.inputUncached) }}</span>
+                  <span><i style="background:var(--cr)"></i>缓读 {{ formatCompactTokens(r.cacheRead) }}</span>
+                  <span><i style="background:var(--cw)"></i>缓写 {{ formatCompactTokens(r.cacheWrite) }}</span>
+                  <span><i style="background:var(--out)"></i>出 {{ formatCompactTokens(r.output) }}</span>
+                </div>
+                <div v-if="r.totalTokens > 0" class="req-stack" aria-hidden="true">
+                  <span v-if="r.inputUncached > 0" :style="{ flexGrow: r.inputUncached, background: 'var(--in)' }"></span>
+                  <span v-if="r.cacheRead > 0" :style="{ flexGrow: r.cacheRead, background: 'var(--cr)' }"></span>
+                  <span v-if="r.cacheWrite > 0" :style="{ flexGrow: r.cacheWrite, background: 'var(--cw)' }"></span>
+                  <span v-if="r.output > 0" :style="{ flexGrow: r.output, background: 'var(--out)' }"></span>
                 </div>
               </button>
             </div>
@@ -388,9 +394,21 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(15, 23, 42, 0.42);
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(2px);
   display: flex;
   justify-content: flex-end;
+  animation: tp-fade 0.16s ease-out;
+}
+
+@keyframes tp-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes tp-slide {
+  from { transform: translateX(24px); opacity: 0.6; }
+  to { transform: none; opacity: 1; }
 }
 
 .drawer {
@@ -398,9 +416,17 @@ onBeforeUnmount(() => {
   height: 100vh;
   background: var(--surface);
   border-left: 1px solid var(--border);
-  box-shadow: -8px 0 32px rgba(15, 23, 42, 0.16);
+  box-shadow: -12px 0 40px rgba(15, 23, 42, 0.18);
   display: flex;
   flex-direction: column;
+  animation: tp-slide 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer-backdrop,
+  .drawer {
+    animation: none;
+  }
 }
 
 .drawer-head {
@@ -581,10 +607,43 @@ onBeforeUnmount(() => {
 
 .req-toks {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
   font-size: 11.5px;
   color: var(--text2);
+}
+
+.req-toks span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.req-toks i {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.req-toks .tot {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.req-stack {
+  display: flex;
+  gap: 1px;
+  height: 3px;
+  margin-top: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--track);
+}
+
+.req-stack span {
+  flex-basis: 0;
+  min-width: 0;
 }
 
 .tag {

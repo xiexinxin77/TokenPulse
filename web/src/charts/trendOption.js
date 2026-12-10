@@ -1,3 +1,4 @@
+import { CHART_FONT, tooltipBase, tooltipHeading, tooltipRow } from './chartTheme'
 import { formatBeijingIso, formatBucketLabel, formatCompactTokens, formatInteger, formatUsd } from '../utils/format'
 
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000
@@ -146,14 +147,16 @@ export function buildTrendOption(config) {
   const costColor = colors.cost || '#d93025'
   const alertColor = colors.alert || '#ea4335'
   const alertSoft = colors.alertSoft || '#f28b82'
-  const warnColor = colors.warn || '#fbbc04'
-  const slateColor = colors.slate || '#5f6368'
   const neutralBar = colors.neutralBar || '#bdc1c6'
   const gridLine = colors.gridLine || '#edf1f7'
   const text3 = colors.text3 || '#6b7280'
   const surface = colors.surface || '#ffffff'
   const border = colors.border || '#e5e9f0'
   const text = colors.text || '#111827'
+  const hover = colors.hover || 'rgba(128, 138, 152, 0.08)'
+  const catColors = Array.isArray(colors.cat) && colors.cat.filter(Boolean).length >= 5
+    ? colors.cat
+    : ['#4355d6', '#0097a7', '#d63384', '#8d6e63', '#7a8b1f']
 
   const rows = fillTimeBuckets(cfg.points, cfg.from, cfg.to, bucket)
   const prevRows = cfg.compare && Array.isArray(cfg.previousPoints)
@@ -161,7 +164,8 @@ export function buildTrendOption(config) {
     : []
 
   const labels = rows.map((r) => formatBucketLabel(r.ts, bucket))
-  const barMaxWidth = rows.length <= 16 ? 16 : rows.length <= 48 ? 10 : 6
+  const segGap = rows.length <= 96 ? 1 : 0
+  const barMaxWidth = rows.length <= 16 ? 18 : rows.length <= 31 ? 14 : rows.length <= 96 ? 8 : 5
 
   const budgetTokens = metric === 'tokens'
     && bucket === 'day'
@@ -171,7 +175,7 @@ export function buildTrendOption(config) {
     : null
 
   const series = []
-  const groupColors = [inColor, outColor, crColor, cwColor, warnColor, slateColor]
+  const groupColors = catColors.slice(0, 5)
 
   if (metric === 'tokens' && stackBy === 'tokenType') {
     const tokenLayers = [
@@ -190,6 +194,8 @@ export function buildTrendOption(config) {
           value: val,
           itemStyle: {
             color: over ? layer.alertFill : layer.color,
+            borderColor: surface,
+            borderWidth: segGap,
             borderRadius: isTop ? [3, 3, 0, 0] : [0, 0, 0, 0]
           }
         }
@@ -243,6 +249,8 @@ export function buildTrendOption(config) {
           value: val,
           itemStyle: {
             color,
+            borderColor: surface,
+            borderWidth: segGap,
             borderRadius: isTop ? [3, 3, 0, 0] : [0, 0, 0, 0]
           }
         }
@@ -312,13 +320,11 @@ export function buildTrendOption(config) {
   return {
     animationDuration: 240,
     grid: { top: 20, right: 16, bottom: 26, left: metric === 'cost' ? 54 : 50 },
+    textStyle: { fontFamily: CHART_FONT },
     tooltip: {
+      ...tooltipBase(colors),
       trigger: 'axis',
-      axisPointer: { type: 'shadow' },
-      backgroundColor: surface,
-      borderColor: border,
-      borderWidth: 1,
-      textStyle: { color: text, fontSize: 12 },
+      axisPointer: { type: 'shadow', shadowStyle: { color: hover } },
       formatter(params) {
         if (!Array.isArray(params) || params.length === 0) {
           return ''
@@ -328,29 +334,25 @@ export function buildTrendOption(config) {
         if (!row) {
           return ''
         }
-        const heading = labels[idx]
         const overTag = budgetTokens !== null && row.totalTokens > budgetTokens
-          ? ` <span style="color:${alertColor};font-weight:600">（超预算）</span>`
+          ? `<span style="color:${alertColor}">超预算</span>`
           : ''
-        const lines = [`<div style="font-weight:600;margin-bottom:5px">${escapeHtml(heading)}${overTag}</div>`]
-        for (let i = 0; i < params.length; i++) {
+        const lines = [tooltipHeading(escapeHtml(labels[idx]), overTag)]
+        for (let i = params.length - 1; i >= 0; i--) {
           const p = params[i]
           const val = Number(p.value || 0)
           if (val === 0 && p.seriesName !== '上一周期' && params.length > 2) {
             continue
           }
-          const colorDot = `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${p.color};margin-right:6px"></span>`
-          lines.push(
-            `<div style="display:flex;justify-content:space-between;gap:14px">`
-            + `<span>${colorDot}${escapeHtml(p.seriesName)}</span>`
-            + `<b>${formatMetricValue(val, metric)}</b></div>`
-          )
+          const swatch = p.seriesName === '上一周期' ? text3 : (typeof p.color === 'string' ? p.color : '')
+          lines.push(tooltipRow(swatch, escapeHtml(p.seriesName), formatMetricValue(val, metric), { muted: text3 }))
         }
         const total = metricValueOf(row, metric)
         lines.push(
-          `<div style="margin-top:5px;padding-top:5px;border-top:1px solid ${border};display:flex;justify-content:space-between;gap:14px">`
-          + `<span>合计 · ${formatInteger(row.requests)} 次请求</span>`
-          + `<b>${formatMetricValue(total, metric)}</b></div>`
+          `<div style="margin-top:6px;padding-top:6px;border-top:1px solid ${border}">`
+          + tooltipRow('', `合计 · ${formatInteger(row.requests)} 次请求`, formatMetricValue(total, metric), { muted: text3 })
+          + `<div style="margin-top:4px;color:${text3};font-size:11px">点击查看该时段请求</div>`
+          + `</div>`
         )
         return lines.join('')
       }
@@ -358,11 +360,12 @@ export function buildTrendOption(config) {
     xAxis: {
       type: 'category',
       data: labels,
-      axisLine: { lineStyle: { color: gridLine } },
+      axisLine: { lineStyle: { color: border } },
       axisTick: { show: false },
       axisLabel: {
         color: text3,
         fontSize: 11,
+        margin: 10,
         interval: labelStep
       }
     },
@@ -390,7 +393,7 @@ export function buildTrendOption(config) {
           return formatMetricValue(v, metric)
         }
       },
-      splitLine: { lineStyle: { color: gridLine } }
+      splitLine: { lineStyle: { color: gridLine, type: [3, 3] } }
     },
     series
   }

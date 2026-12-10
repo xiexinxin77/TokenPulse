@@ -334,7 +334,7 @@ onMounted(() => {
 .page-title {
   margin: 0;
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 680;
   letter-spacing: -0.02em;
 }
 
@@ -400,7 +400,7 @@ onMounted(() => {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 13px;
+  border-radius: 12px;
   box-shadow: var(--shadow);
 }
 

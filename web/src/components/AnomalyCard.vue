@@ -138,6 +138,11 @@ watch(
 onMounted(() => {
   load()
 })
+
+// Backend descriptions embed raw integers (e.g. 1413571); add thousands separators for readability.
+function prettyNumbers(text) {
+  return String(text || '').replace(/(?<![\d.])\d{5,}(?![\d.])/g, (n) => Number(n).toLocaleString('en-US'))
+}
 </script>
 
 <template>
@@ -213,7 +218,7 @@ onMounted(() => {
           <span class="anomaly-time mono">{{ formatBeijingDateTime(item.windowStart || item.detectedAt) }}</span>
         </div>
 
-        <p class="anomaly-desc">{{ item.description }}</p>
+        <p class="anomaly-desc">{{ prettyNumbers(item.description) }}</p>
 
         <div class="anomaly-actions">
           <button type="button" class="action-link" @click="handleDrill(item)">
@@ -245,7 +250,7 @@ onMounted(() => {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 13px;
+  border-radius: 12px;
   box-shadow: var(--shadow);
 }
 
