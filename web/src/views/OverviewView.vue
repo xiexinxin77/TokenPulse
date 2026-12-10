@@ -18,6 +18,7 @@ import { useChart } from '../composables/useChart'
 import { useQuery } from '../composables/useQuery'
 import { buildHeatmapOption, DAY_LABELS_TOP_DOWN, findHeatmapPeak } from '../charts/heatmapOption'
 import { buildSparklineGeometry } from '../charts/sparklineOption'
+import KpiSpark from '../components/KpiSpark.vue'
 import { buildTrendOption, fillTimeBuckets } from '../charts/trendOption'
 import { useDrillStore } from '../stores/drill'
 import { queryKey, useFiltersStore } from '../stores/filters'
@@ -75,12 +76,14 @@ const metricTabs = [
   { id: 'cost', label: '费用' }
 ]
 
+// Categorical model colors: deliberately disjoint from token-type and alert colors,
+// and shared with the trend chart's "按模型" stacking (same rank → same color).
 const modelBarColors = [
-  'var(--in)',
-  'var(--out)',
-  'var(--warn)',
-  'var(--crit)',
-  'var(--slate)',
+  'var(--cat1)',
+  'var(--cat2)',
+  'var(--cat3)',
+  'var(--cat4)',
+  'var(--cat5)',
   'var(--neutral-bar)'
 ]
 
@@ -301,7 +304,8 @@ const totalSourceErrors = computed(() => {
   return sources.value.reduce((acc, s) => acc + Number(s.parseErrors || 0), 0)
 })
 
-function deltaClass(changeRate, invertGood) {
+// Token volume changes are informational (neutral); only cost and cache efficiency carry good/bad color.
+function deltaClass(changeRate, invertGood, neutral) {
   if (changeRate === null || changeRate === undefined) {
     return 'delta-muted'
   }
@@ -309,10 +313,21 @@ function deltaClass(changeRate, invertGood) {
   if (Math.abs(n) < 0.0005) {
     return 'delta-muted'
   }
+  if (neutral) {
+    return n > 0 ? 'delta-neutral up' : 'delta-neutral down'
+  }
   if (invertGood) {
     return n > 0 ? 'delta-down' : 'delta-up'
   }
   return n > 0 ? 'delta-up' : 'delta-down'
+}
+
+function splitMetric(text) {
+  const m = /^([^\d-]*)(-?[\d.,]+)(.*)$/.exec(String(text || ''))
+  if (!m) {
+    return { prefix: '', num: String(text || ''), unit: '' }
+  }
+  return { prefix: m[1].trim(), num: m[2], unit: m[3].trim() }
 }
 
 function readCssPalette() {
@@ -337,6 +352,11 @@ function readCssPalette() {
     surface: get('--surface'),
     border: get('--border'),
     text: get('--text'),
+    text2: get('--text2'),
+    overlay: get('--overlay'),
+    shadowPop: get('--shadow-pop'),
+    hover: get('--hover'),
+    cat: [get('--cat1'), get('--cat2'), get('--cat3'), get('--cat4'), get('--cat5')],
     h0: get('--h0'),
     h1: get('--h1'),
     h2: get('--h2'),
@@ -692,25 +712,22 @@ onMounted(async () => {
     <!-- Row 1: 4 Hero KPI Cards -->
     <div class="kpi-grid" :class="{ 'is-loading': dashboardQuery.loading.value && !metrics }">
       <article
-        class="card kpi-card clickable"
+        class="card kpi-card clickable accent-ink"
         :class="{ selected: filters.metric === 'tokens' }"
         @click="selectMetric('tokens')"
       >
         <div class="kpi-top">
           <span class="kpi-label">总 Token 用量</span>
-          <span class="kpi-icon blue" aria-hidden="true">
+          <span class="kpi-icon ink" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></svg>
           </span>
         </div>
         <div class="kpi-mid">
-          <strong class="kpi-value">{{ metrics ? formatCompactTokens(metrics.totalTokens.value) : '—' }}</strong>
-          <svg v-if="kpiSparks.total.hasData" class="spark" viewBox="0 0 88 26" preserveAspectRatio="none" aria-hidden="true">
-            <path :d="kpiSparks.total.areaPath" fill="var(--badge-blue-bg)" />
-            <path :d="kpiSparks.total.linePath" fill="none" stroke="var(--in)" stroke-width="1.6" />
-          </svg>
+          <strong class="kpi-value"><template v-if="metrics"><span v-if="splitMetric(formatCompactTokens(metrics.totalTokens.value)).prefix" class="kpi-affix">{{ splitMetric(formatCompactTokens(metrics.totalTokens.value)).prefix }}</span>{{ splitMetric(formatCompactTokens(metrics.totalTokens.value)).num }}<span v-if="splitMetric(formatCompactTokens(metrics.totalTokens.value)).unit" class="kpi-unit">{{ splitMetric(formatCompactTokens(metrics.totalTokens.value)).unit }}</span></template><span v-else class="skeleton kpi-skel">000.0M</span></strong>
+          <KpiSpark v-if="kpiSparks.total.hasData" :geometry="kpiSparks.total" color="var(--text2)" />
         </div>
         <div class="kpi-foot">
-          <span :class="deltaClass(metrics && metrics.totalTokens.changeRate)">
+          <span :class="deltaClass(metrics && metrics.totalTokens.changeRate, false, true)">
             {{ metrics ? formatSignedPercent(metrics.totalTokens.changeRate) : '—' }}
             <span class="delta-label">较上周期</span>
           </span>
@@ -721,25 +738,22 @@ onMounted(async () => {
       </article>
 
       <article
-        class="card kpi-card clickable"
+        class="card kpi-card clickable accent-in"
         :class="{ selected: filters.metric === 'inputUncached' }"
         @click="selectMetric('inputUncached')"
       >
         <div class="kpi-top">
           <span class="kpi-label">未缓存输入 (Prompt)</span>
-          <span class="kpi-icon green" aria-hidden="true">
+          <span class="kpi-icon in" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
           </span>
         </div>
         <div class="kpi-mid">
-          <strong class="kpi-value">{{ metrics ? formatCompactTokens(metrics.inputUncached.value) : '—' }}</strong>
-          <svg v-if="kpiSparks.input.hasData" class="spark" viewBox="0 0 88 26" preserveAspectRatio="none" aria-hidden="true">
-            <path :d="kpiSparks.input.areaPath" fill="var(--badge-green-bg)" />
-            <path :d="kpiSparks.input.linePath" fill="none" stroke="var(--out)" stroke-width="1.6" />
-          </svg>
+          <strong class="kpi-value"><template v-if="metrics"><span v-if="splitMetric(formatCompactTokens(metrics.inputUncached.value)).prefix" class="kpi-affix">{{ splitMetric(formatCompactTokens(metrics.inputUncached.value)).prefix }}</span>{{ splitMetric(formatCompactTokens(metrics.inputUncached.value)).num }}<span v-if="splitMetric(formatCompactTokens(metrics.inputUncached.value)).unit" class="kpi-unit">{{ splitMetric(formatCompactTokens(metrics.inputUncached.value)).unit }}</span></template><span v-else class="skeleton kpi-skel">000.0M</span></strong>
+          <KpiSpark v-if="kpiSparks.input.hasData" :geometry="kpiSparks.input" color="var(--in)" />
         </div>
         <div class="kpi-foot">
-          <span :class="deltaClass(metrics && metrics.inputUncached.changeRate)">
+          <span :class="deltaClass(metrics && metrics.inputUncached.changeRate, false, true)">
             {{ metrics ? formatSignedPercent(metrics.inputUncached.changeRate) : '—' }}
             <span class="delta-label">较上周期</span>
           </span>
@@ -750,25 +764,22 @@ onMounted(async () => {
       </article>
 
       <article
-        class="card kpi-card clickable"
+        class="card kpi-card clickable accent-out"
         :class="{ selected: filters.metric === 'output' }"
         @click="selectMetric('output')"
       >
         <div class="kpi-top">
           <span class="kpi-label">输出 Token (Completion)</span>
-          <span class="kpi-icon amber" aria-hidden="true">
+          <span class="kpi-icon out" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></svg>
           </span>
         </div>
         <div class="kpi-mid">
-          <strong class="kpi-value">{{ metrics ? formatCompactTokens(metrics.output.value) : '—' }}</strong>
-          <svg v-if="kpiSparks.output.hasData" class="spark" viewBox="0 0 88 26" preserveAspectRatio="none" aria-hidden="true">
-            <path :d="kpiSparks.output.areaPath" fill="var(--badge-amber-bg)" />
-            <path :d="kpiSparks.output.linePath" fill="none" stroke="var(--cw)" stroke-width="1.6" />
-          </svg>
+          <strong class="kpi-value"><template v-if="metrics"><span v-if="splitMetric(formatCompactTokens(metrics.output.value)).prefix" class="kpi-affix">{{ splitMetric(formatCompactTokens(metrics.output.value)).prefix }}</span>{{ splitMetric(formatCompactTokens(metrics.output.value)).num }}<span v-if="splitMetric(formatCompactTokens(metrics.output.value)).unit" class="kpi-unit">{{ splitMetric(formatCompactTokens(metrics.output.value)).unit }}</span></template><span v-else class="skeleton kpi-skel">000.0M</span></strong>
+          <KpiSpark v-if="kpiSparks.output.hasData" :geometry="kpiSparks.output" color="var(--out)" />
         </div>
         <div class="kpi-foot">
-          <span :class="deltaClass(metrics && metrics.output.changeRate)">
+          <span :class="deltaClass(metrics && metrics.output.changeRate, false, true)">
             {{ metrics ? formatSignedPercent(metrics.output.changeRate) : '—' }}
             <span class="delta-label">较上周期</span>
           </span>
@@ -779,22 +790,19 @@ onMounted(async () => {
       </article>
 
       <article
-        class="card kpi-card clickable"
+        class="card kpi-card clickable accent-cost"
         :class="{ selected: filters.metric === 'cost' }"
         @click="selectMetric('cost')"
       >
         <div class="kpi-top">
           <span class="kpi-label">估算费用 (USD)</span>
-          <span class="kpi-icon red" aria-hidden="true">
+          <span class="kpi-icon cost" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23" /><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg>
           </span>
         </div>
         <div class="kpi-mid">
-          <strong class="kpi-value">{{ metrics ? formatUsd(metrics.costUsd.value) : '—' }}</strong>
-          <svg v-if="kpiSparks.cost.hasData" class="spark" viewBox="0 0 88 26" preserveAspectRatio="none" aria-hidden="true">
-            <path :d="kpiSparks.cost.areaPath" fill="var(--badge-red-bg)" />
-            <path :d="kpiSparks.cost.linePath" fill="none" stroke="var(--cost)" stroke-width="1.6" />
-          </svg>
+          <strong class="kpi-value"><template v-if="metrics"><span v-if="splitMetric(formatUsd(metrics.costUsd.value)).prefix" class="kpi-affix">{{ splitMetric(formatUsd(metrics.costUsd.value)).prefix }}</span>{{ splitMetric(formatUsd(metrics.costUsd.value)).num }}<span v-if="splitMetric(formatUsd(metrics.costUsd.value)).unit" class="kpi-unit">{{ splitMetric(formatUsd(metrics.costUsd.value)).unit }}</span></template><span v-else class="skeleton kpi-skel">000.0M</span></strong>
+          <KpiSpark v-if="kpiSparks.cost.hasData" :geometry="kpiSparks.cost" color="var(--cost)" />
         </div>
         <div class="kpi-foot">
           <span :class="deltaClass(metrics && metrics.costUsd.changeRate)">
@@ -1040,6 +1048,7 @@ onMounted(async () => {
           <div class="mini-stat">
             <span class="k">缓存命中率</span>
             <span class="v">{{ metrics ? formatPercent(metrics.cacheHitRate.value) : '—' }}</span>
+            <span class="meter" aria-hidden="true"><span :style="{ width: `${metrics ? Math.min(100, Math.max(0, Number(metrics.cacheHitRate.value || 0) * 100)) : 0}%` }"></span></span>
             <span class="s" :class="deltaClass(metrics && metrics.cacheHitRate.changeRate, true)">
               {{ metrics ? `较上周期 ${formatSignedPercent(metrics.cacheHitRate.changeRate)}` : '—' }}
             </span>
@@ -1052,14 +1061,14 @@ onMounted(async () => {
             </span>
           </div>
           <div class="mini-stat">
-            <span class="k">缓存读取</span>
+            <span class="k"><i class="kdot" style="background:var(--cr)"></i>缓存读取</span>
             <span class="v">{{ metrics ? formatCompactTokens(metrics.cacheRead.value) : '—' }}</span>
             <span class="s">
               {{ totalInputTokens > 0 && metrics ? `占输入 ${formatPercent(metrics.cacheRead.value / totalInputTokens)}` : '—' }}
             </span>
           </div>
           <div class="mini-stat">
-            <span class="k">缓存写入</span>
+            <span class="k"><i class="kdot" style="background:var(--cw)"></i>缓存写入</span>
             <span class="v">{{ metrics ? formatCompactTokens(metrics.cacheWrite.value) : '—' }}</span>
             <span class="s">
               {{ totalInputTokens > 0 && metrics ? `占输入 ${formatPercent(metrics.cacheWrite.value / totalInputTokens)}` : '—' }}
@@ -1112,7 +1121,7 @@ onMounted(async () => {
               </span>
             </div>
             <div class="bar-track thin" @click="filters.toggleProject(proj.key)">
-              <div class="bar-fill" :style="{ width: `${proj.barWidth}%`, background: 'var(--in)' }"></div>
+              <div class="bar-fill" :style="{ width: `${proj.barWidth}%`, background: 'var(--entity)' }"></div>
             </div>
           </div>
         </div>
@@ -1295,8 +1304,8 @@ onMounted(async () => {
 
 .page-title {
   margin: 0;
-  font-size: 23px;
-  font-weight: 700;
+  font-size: 22px;
+  font-weight: 680;
   letter-spacing: -0.025em;
   line-height: 1.25;
 }
@@ -1439,7 +1448,7 @@ onMounted(async () => {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 13px;
+  border-radius: 12px;
   box-shadow: var(--shadow);
 }
 
@@ -1460,12 +1469,33 @@ onMounted(async () => {
 }
 
 .kpi-card {
-  padding: 18px 20px;
+  --accent: var(--text2);
+  --accent-soft: var(--chip);
+  position: relative;
+  overflow: hidden;
+  padding: 16px 18px 15px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  transition: border-color 0.15s ease, transform 0.12s ease;
+  gap: 12px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
+
+.kpi-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.kpi-card.accent-ink { --accent: var(--text); --accent-soft: var(--chip); }
+.kpi-card.accent-in { --accent: var(--in); --accent-soft: var(--badge-blue-bg); }
+.kpi-card.accent-out { --accent: var(--out); --accent-soft: var(--badge-green-bg); }
+.kpi-card.accent-cost { --accent: var(--cost); --accent-soft: var(--cost-soft); }
 
 .kpi-card.clickable {
   cursor: pointer;
@@ -1476,7 +1506,12 @@ onMounted(async () => {
 }
 
 .kpi-card.selected {
-  border-color: var(--brand);
+  border-color: var(--border2);
+  box-shadow: var(--shadow-pop);
+}
+
+.kpi-card.selected::before {
+  opacity: 1;
 }
 
 .kpi-top {
@@ -1487,25 +1522,25 @@ onMounted(async () => {
 }
 
 .kpi-label {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--text2);
   font-weight: 500;
 }
 
 .kpi-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
 
-.kpi-icon.blue { background: var(--badge-blue-bg); color: var(--badge-blue-fg); }
-.kpi-icon.green { background: var(--badge-green-bg); color: var(--badge-green-fg); }
-.kpi-icon.amber { background: var(--badge-amber-bg); color: var(--badge-amber-fg); }
-.kpi-icon.red { background: var(--badge-red-bg); color: var(--badge-red-fg); }
+.kpi-icon {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 
 .kpi-mid {
   display: flex;
@@ -1516,15 +1551,30 @@ onMounted(async () => {
 
 .kpi-value {
   font-size: 30px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
+  font-weight: 650;
+  letter-spacing: -0.035em;
   line-height: 1.1;
+  font-variant-numeric: tabular-nums;
 }
 
-.spark {
-  width: 78px;
-  height: 26px;
-  flex-shrink: 0;
+.kpi-unit,
+.kpi-affix {
+  font-size: 0.6em;
+  font-weight: 550;
+  color: var(--text3);
+  letter-spacing: 0;
+}
+
+.kpi-unit {
+  margin-left: 2px;
+}
+
+.kpi-affix {
+  margin-right: 1px;
+}
+
+.kpi-skel {
+  font-size: 26px;
 }
 
 .kpi-foot {
@@ -1543,6 +1593,11 @@ onMounted(async () => {
 
 .delta-down {
   color: var(--delta-down);
+  font-weight: 600;
+}
+
+.delta-neutral {
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -1605,8 +1660,9 @@ onMounted(async () => {
 
 .panel-title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
 }
 
 .panel-sub {
@@ -2015,6 +2071,33 @@ onMounted(async () => {
 .mini-stat .k {
   font-size: 11.5px;
   color: var(--text3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mini-stat .kdot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.mini-stat .meter {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+  margin: 2px 0 1px;
+}
+
+.mini-stat .meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cr);
+  transition: width 0.3s ease;
 }
 
 .mini-stat .v {

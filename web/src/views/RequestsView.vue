@@ -279,13 +279,13 @@ onBeforeUnmount(() => {
         <span>模块</span>
         <span>模型</span>
         <span>项目</span>
-        <span class="num">未缓存入</span>
-        <span class="num">缓存读</span>
-        <span class="num">缓存写</span>
-        <span class="num">输出</span>
+        <span class="num"><i class="hdot" style="background:var(--in)"></i>未缓存入</span>
+        <span class="num"><i class="hdot" style="background:var(--cr)"></i>缓存读</span>
+        <span class="num"><i class="hdot" style="background:var(--cw)"></i>缓存写</span>
+        <span class="num"><i class="hdot" style="background:var(--out)"></i>输出</span>
         <span class="num">总 Token</span>
         <span class="num">延迟</span>
-        <span class="num">估算费用</span>
+        <span class="num"><i class="hdot" style="background:var(--cost)"></i>估算费用</span>
       </div>
 
       <div v-if="loading" class="table-state">正在查询请求明细...</div>
@@ -369,7 +369,7 @@ onBeforeUnmount(() => {
 .page-title {
   margin: 0;
   font-size: 22px;
-  font-weight: 700;
+  font-weight: 680;
   letter-spacing: -0.02em;
 }
 
@@ -431,7 +431,7 @@ onBeforeUnmount(() => {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 13px;
+  border-radius: 12px;
   box-shadow: var(--shadow);
 }
 
@@ -520,10 +520,19 @@ onBeforeUnmount(() => {
 .vtable-head {
   height: 38px;
   background: var(--subtle);
-  border-bottom: 1px solid var(--divider);
+  border-bottom: 1px solid var(--border);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 550;
   color: var(--text3);
+}
+
+.hdot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  margin-right: 5px;
+  vertical-align: 1px;
 }
 
 .vtable-scroller {

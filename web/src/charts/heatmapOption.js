@@ -1,3 +1,4 @@
+import { CHART_FONT, tooltipBase, tooltipHeading, tooltipRow } from './chartTheme'
 import { formatCompactTokens, formatInteger, formatUsd } from '../utils/format'
 
 export const DAY_LABELS_TOP_DOWN = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -40,8 +41,6 @@ export function buildHeatmapOption(heatmapData, palette, metric) {
   const h4 = colors.h4 || '#1a73e8'
   const h5 = colors.h5 || '#1557b0'
   const surface = colors.surface || '#ffffff'
-  const border = colors.border || '#e5e9f0'
-  const text = colors.text || '#111827'
   const text3 = colors.text3 || '#6b7280'
 
   const m = metric || (heatmapData && heatmapData.metric) || 'tokens'
@@ -78,13 +77,11 @@ export function buildHeatmapOption(heatmapData, palette, metric) {
 
   return {
     animation: false,
+    textStyle: { fontFamily: CHART_FONT },
     grid: { top: 8, right: 8, bottom: 26, left: 40 },
     tooltip: {
       position: 'top',
-      backgroundColor: surface,
-      borderColor: border,
-      borderWidth: 1,
-      textStyle: { color: text, fontSize: 12 },
+      ...tooltipBase(palette),
       formatter(params) {
         const val = params && Array.isArray(params.value) ? params.value : null
         if (!val) {
@@ -96,8 +93,8 @@ export function buildHeatmapOption(heatmapData, palette, metric) {
         const dayName = Y_AXIS_LABELS[yIdx] || ''
         const nextHr = (hr + 1) % 24
         const slot = `${String(hr).padStart(2, '0')}:00–${String(nextHr).padStart(2, '0')}:00`
-        return `<div style="font-weight:600;margin-bottom:3px">${dayName} ${slot}（北京时间）</div>`
-          + `<div>${agg}：<b>${formatCellValue(amount, m)}</b></div>`
+        return tooltipHeading(`${dayName} ${slot}`, '北京时间', text3)
+          + tooltipRow(h4, agg, formatCellValue(amount, m), { muted: text3 })
       }
     },
     xAxis: {
