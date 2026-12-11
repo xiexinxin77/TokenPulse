@@ -1,1 +1,2 @@
-org.springframework.context.ApplicationListener=dev.tokenpulse.config.StartupEnvironmentValidator
+org.springframework.context.ApplicationListener=dev.tokenpulse.config.StartupEnvironmentValidator,\
+  dev.tokenpulse.app.PortFallbackListener

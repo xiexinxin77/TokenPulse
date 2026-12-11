@@ -41,7 +41,7 @@ public class SingleInstanceLock {
             ch.close();
             int port = environment.getProperty("server.port", Integer.class, 7788);
             log.info("TokenPulse is already running (lock held on {}); exiting.", lockFile);
-            if (properties.getTokenpulse().isOpenBrowser()) {
+            if (properties.getTokenpulse().shouldOpenBrowser()) {
                 BrowserLauncher.openLocalUrl(port);
             }
             throw new AlreadyRunningException("Another TokenPulse instance holds " + lockFile);

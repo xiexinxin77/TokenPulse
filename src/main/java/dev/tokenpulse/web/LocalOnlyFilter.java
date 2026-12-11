@@ -1,6 +1,8 @@
 package dev.tokenpulse.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.tokenpulse.app.AppSession;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,9 +29,11 @@ public class LocalOnlyFilter extends OncePerRequestFilter {
     private static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
 
     private final ObjectMapper objectMapper;
+    private final AppSession appSession;
 
-    public LocalOnlyFilter(ObjectMapper objectMapper) {
+    public LocalOnlyFilter(ObjectMapper objectMapper, AppSession appSession) {
         this.objectMapper = objectMapper;
+        this.appSession = appSession;
     }
 
     @Override
@@ -51,6 +55,11 @@ public class LocalOnlyFilter extends OncePerRequestFilter {
             return;
         }
 
+        if (appSession.isEnabled() && !hasValidAppToken(request)) {
+            writeForbidden(response, "MISSING_APP_TOKEN", "App mode requires the launch token");
+            return;
+        }
+
         String method = request.getMethod();
         if (method != null && WRITE_METHODS.contains(method.toUpperCase(Locale.ROOT))) {
             String csrfHeader = request.getHeader(CSRF_HEADER);
@@ -61,6 +70,26 @@ public class LocalOnlyFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    /**
+     * In app mode every request must carry the per-launch token, either as the {@code X-TokenPulse-Token}
+     * header (native shell calls) or the {@code tp_token} cookie (pages loaded in the shell's WebView).
+     */
+    private boolean hasValidAppToken(HttpServletRequest request) {
+        if (appSession.tokenMatches(request.getHeader(AppSession.TOKEN_HEADER))) {
+            return true;
+        }
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) {
+            return false;
+        }
+        for (Cookie cookie : cookies) {
+            if (AppSession.TOKEN_COOKIE.equals(cookie.getName()) && appSession.tokenMatches(cookie.getValue())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isValidLocalHost(String hostHeader, int expectedPort) {

@@ -354,6 +354,8 @@ public class TokenPulseProperties {
         private String dataDir = "~/.tokenpulse";
         private boolean openBrowser = true;
         private boolean singleInstanceLock = true;
+        private AppProperties app = new AppProperties();
+        private DuckDbProperties duckdb = new DuckDbProperties();
 
         public String getDataDir() {
             return dataDir;
@@ -377,6 +379,112 @@ public class TokenPulseProperties {
 
         public void setSingleInstanceLock(boolean singleInstanceLock) {
             this.singleInstanceLock = singleInstanceLock;
+        }
+
+        /**
+         * True when the browser should be opened automatically. App mode never opens a browser because the
+         * native macOS shell shows the UI itself.
+         */
+        public boolean shouldOpenBrowser() {
+            return openBrowser && !app.isEnabled();
+        }
+
+        public AppProperties getApp() {
+            return app;
+        }
+
+        public void setApp(AppProperties app) {
+            this.app = app;
+        }
+
+        public DuckDbProperties getDuckdb() {
+            return duckdb;
+        }
+
+        public void setDuckdb(DuckDbProperties duckdb) {
+            this.duckdb = duckdb;
+        }
+    }
+
+    /**
+     * Settings used when the backend runs as a child process of the native macOS app shell.
+     */
+    public static class AppProperties {
+        /** Enables app mode: no browser, token-protected HTTP, app.json handshake file. */
+        private boolean enabled = false;
+        /** PID of the shell process. When it exits the backend exits too. 0 disables the watchdog. */
+        private long parentPid = 0L;
+        /** Seconds between parent liveness checks. */
+        private int parentCheckSeconds = 2;
+        /** Fall back to a random free port when server.port is already taken. */
+        private boolean portFallback = true;
+        /** Reconcile interval while the app window is closed. */
+        private int backgroundReconcileSeconds = 120;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public long getParentPid() {
+            return parentPid;
+        }
+
+        public void setParentPid(long parentPid) {
+            this.parentPid = parentPid;
+        }
+
+        public int getParentCheckSeconds() {
+            return parentCheckSeconds;
+        }
+
+        public void setParentCheckSeconds(int parentCheckSeconds) {
+            this.parentCheckSeconds = parentCheckSeconds;
+        }
+
+        public boolean isPortFallback() {
+            return portFallback;
+        }
+
+        public void setPortFallback(boolean portFallback) {
+            this.portFallback = portFallback;
+        }
+
+        public int getBackgroundReconcileSeconds() {
+            return backgroundReconcileSeconds;
+        }
+
+        public void setBackgroundReconcileSeconds(int backgroundReconcileSeconds) {
+            this.backgroundReconcileSeconds = backgroundReconcileSeconds;
+        }
+    }
+
+    /**
+     * Optional embedded DuckDB limits. Empty / 0 keeps DuckDB defaults.
+     */
+    public static class DuckDbProperties {
+        /** DuckDB memory_limit, e.g. "256MB". Blank keeps the DuckDB default (80% of RAM). */
+        private String memoryLimit = "";
+        /** DuckDB worker threads. 0 keeps the DuckDB default (all cores). */
+        private int threads = 0;
+
+        public String getMemoryLimit() {
+            return memoryLimit;
+        }
+
+        public void setMemoryLimit(String memoryLimit) {
+            this.memoryLimit = memoryLimit;
+        }
+
+        public int getThreads() {
+            return threads;
+        }
+
+        public void setThreads(int threads) {
+            this.threads = threads;
         }
     }
 }

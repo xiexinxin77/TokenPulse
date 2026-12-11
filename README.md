@@ -43,6 +43,41 @@ java -Xmx512m -jar target/tokenpulse.jar --tokenpulse.open-browser=false
 java -Xmx512m -jar target/tokenpulse.jar --sources.claude-desktop.enabled=true
 ```
 
+### 低内存启动参数
+
+常驻使用时推荐用下面这组参数，后端常驻内存约 175–195 MB（默认 G1 加 `-Xmx512m` 约 230–275 MB；数据来自 90 天、259 MB 合成日志的实测）：
+
+```bash
+java -XX:+UseSerialGC -Xms16m -Xmx128m -Xss512k \
+     -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m \
+     -XX:CICompilerCount=2 -XX:TieredStopAtLevel=1 \
+     -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 \
+     -jar target/tokenpulse.jar
+```
+
+日志目录很大时，首次回填可以先用 `-Xmx256m`。内嵌 DuckDB 也可以限制内存和线程（默认不限制）：
+
+```bash
+--tokenpulse.duckdb.memory-limit=256MB --tokenpulse.duckdb.threads=2
+```
+
+### App 模式（供 macOS 原生外壳使用）
+
+由原生外壳以子进程方式拉起后端时使用：
+
+```bash
+java <低内存参数> -jar tokenpulse.jar \
+     --tokenpulse.app.enabled=true \
+     --tokenpulse.app.parent-pid=<外壳进程 PID>
+```
+
+- 不自动打开浏览器。
+- 启动完成后写入 `~/.tokenpulse/app.json`（权限 `600`），内容为 `pid`、实际 `port`、本次启动的 `token` 和 `startedAt`；退出时删除。外壳看到这个文件即表示后端已就绪。
+- 所有请求都要带令牌：原生调用用请求头 `X-TokenPulse-Token: <token>`，WebView 里的页面用 Cookie `tp_token=<token>`。写请求仍需 `X-TokenPulse` 头。
+- 7788 被占用时自动改用随机空闲端口（`--tokenpulse.app.port-fallback=false` 可关闭）。
+- 外壳进程退出后，后端在约 2 秒内自行退出（`--tokenpulse.app.parent-check-seconds` 可调）。
+- `GET /api/v1/app/state` 返回前台 / 后台状态和堆内存；`POST /api/v1/app/state`，请求体 `{"foreground": false}`，表示窗口已关闭：对账扫描间隔从 30 秒放宽到 120 秒（`--tokenpulse.app.background-reconcile-seconds`），并触发一次 GC 归还空闲堆。切回前台时立即扫描一次。
+
 ## macOS 开机自启（LaunchAgent）
 
 ```bash

@@ -1,5 +1,6 @@
 package dev.tokenpulse.ingest;
 
+import dev.tokenpulse.app.AppSession;
 import dev.tokenpulse.config.SourceProperties;
 import dev.tokenpulse.config.TokenPulseProperties;
 import dev.tokenpulse.live.SseHub;
@@ -31,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 @Component
@@ -45,6 +47,11 @@ public class ReconcileScanner {
     private final FileWatcher fileWatcher;
     private final SseHub sseHub;
     private final ScheduledExecutorService scheduler;
+    private final AppSession appSession;
+    private final Object scheduleLock = new Object();
+    private ScheduledFuture<?> next;
+    private long generation;
+    private volatile boolean started;
 
     public ReconcileScanner(
             List<SourceAdapter> adapters,
@@ -52,13 +59,15 @@ public class ReconcileScanner {
             SourceFileRepository sourceFileRepository,
             FileIngestRunner ingestRunner,
             FileWatcher fileWatcher,
-            SseHub sseHub) {
+            SseHub sseHub,
+            AppSession appSession) {
         this.adapters = adapters;
         this.properties = properties;
         this.sourceFileRepository = sourceFileRepository;
         this.ingestRunner = ingestRunner;
         this.fileWatcher = fileWatcher;
         this.sseHub = sseHub;
+        this.appSession = appSession;
         this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "tokenpulse-reconcile");
             t.setDaemon(true);
@@ -72,15 +81,55 @@ public class ReconcileScanner {
             log.info("Ingest pipeline is disabled by configuration.");
             return;
         }
-        long intervalSeconds = Math.max(5L, properties.getIngest().getReconcileSeconds());
-        scheduler.scheduleWithFixedDelay(this::safeReconcile, 0L, intervalSeconds, TimeUnit.SECONDS);
+        started = true;
+        scheduleNext(0L);
     }
 
-    private void safeReconcile() {
+    /**
+     * Opening the app window triggers an immediate scan; closing it stretches the interval on the next run.
+     */
+    @EventListener
+    public void onForegroundChanged(AppSession.AppForegroundChangedEvent event) {
+        if (started && event.foreground()) {
+            scheduleNext(0L);
+        }
+    }
+
+    /** Seconds between scans: the normal interval in the foreground, the longer one in the background. */
+    long currentIntervalSeconds() {
+        int seconds = appSession.isForeground()
+                ? properties.getIngest().getReconcileSeconds()
+                : properties.getTokenpulse().getApp().getBackgroundReconcileSeconds();
+        return Math.max(5L, seconds);
+    }
+
+    private void scheduleNext(long delaySeconds) {
+        synchronized (scheduleLock) {
+            if (scheduler.isShutdown()) {
+                return;
+            }
+            if (next != null) {
+                next.cancel(false);
+            }
+            long gen = ++generation;
+            next = scheduler.schedule(() -> runAndReschedule(gen), delaySeconds, TimeUnit.SECONDS);
+        }
+    }
+
+    private void runAndReschedule(long gen) {
         try {
             reconcileNow();
         } catch (Exception ex) {
             log.warn("Reconcile scan encountered an error: {}", ex.getMessage());
+        } finally {
+            boolean stillCurrent;
+            synchronized (scheduleLock) {
+                stillCurrent = gen == generation;
+            }
+            // A newer run was scheduled while this one was scanning (e.g. the window opened): keep that one.
+            if (stillCurrent) {
+                scheduleNext(currentIntervalSeconds());
+            }
         }
     }
 
