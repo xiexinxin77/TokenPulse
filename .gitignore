@@ -14,3 +14,8 @@ web/node/
 .idea/
 *.iml
 .vscode/
+
+# macOS app
+build/
+macos/.build/
+macos/.swiftpm/

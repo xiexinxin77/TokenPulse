@@ -94,6 +94,21 @@ java -jar target/tokenpulse.jar uninstall-agent
 java -jar target/tokenpulse.jar install-agent --jar=/abs/path/to/tokenpulse.jar
 ```
 
+## macOS App（开发中）
+
+`macos/` 是一个 Swift 写的菜单栏外壳：菜单栏显示今日费用，点开是原生面板（今日和近 7 天的 Token、费用、请求数），仪表盘窗口用 WKWebView 打开，关窗即释放。后端以 app 模式作为子进程运行，用的是本机已装的 Java 17+，app 里不内置 JRE。
+
+```bash
+# 需要 Xcode 命令行工具和本机 JDK 17+；只支持 Apple Silicon、macOS 13+
+scripts/build-app.sh             # 产物在 build/TokenPulse.app
+scripts/build-app.sh --install   # 同时替换 /Applications/TokenPulse.app 并重新打开
+```
+
+- 签名：设置 `TP_SIGN_IDENTITY` 为钥匙串里自建的“代码签名”证书名，重新构建后签名身份不变；不设置则用 ad-hoc 签名。不做公证，只供本机使用。
+- 找 Java 的顺序：上次保存的路径、`/usr/libexec/java_home -v 17+`、Homebrew `openjdk*`、`~/Library/Java/JavaVirtualMachines`、`/Library/Java/JavaVirtualMachines`、SDKMAN。找不到时在菜单栏面板里点“选择 Java…”。
+- 后端日志：`~/.tokenpulse/logs/backend.log`。
+- 如果之前装过 LaunchAgent，请先运行 `java -jar target/tokenpulse.jar uninstall-agent`，否则 app 里的后端会因单实例锁起不来。
+
 ## 数据目录与价格表
 
 运行时数据存放在 `~/.tokenpulse/`：
