@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.Properties;
 
 @Component
 public class DuckDbConfig {
@@ -31,7 +32,7 @@ public class DuckDbConfig {
         this.dbPath = dataDir.resolve("tokenpulse.duckdb");
 
         String jdbcUrl = "jdbc:duckdb:" + dbPath.toAbsolutePath();
-        Connection conn = DriverManager.getConnection(jdbcUrl);
+        Connection conn = DriverManager.getConnection(jdbcUrl, connectionProperties(properties));
         if (!(conn instanceof DuckDBConnection duckConn)) {
             conn.close();
             throw new IllegalStateException("Expected DuckDBConnection for " + jdbcUrl);
@@ -39,6 +40,21 @@ public class DuckDbConfig {
         this.writeConnection = duckConn;
         DataDirPermissions.ensureFile600(dbPath);
         log.info("Opened embedded DuckDB at {}", dbPath.toAbsolutePath());
+    }
+
+    /**
+     * Optional DuckDB limits from {@code tokenpulse.duckdb.*}; blank / 0 keeps DuckDB defaults.
+     */
+    static Properties connectionProperties(TokenPulseProperties properties) {
+        TokenPulseProperties.DuckDbProperties duck = properties.getTokenpulse().getDuckdb();
+        Properties props = new Properties();
+        if (duck.getMemoryLimit() != null && !duck.getMemoryLimit().isBlank()) {
+            props.setProperty("memory_limit", duck.getMemoryLimit().trim());
+        }
+        if (duck.getThreads() > 0) {
+            props.setProperty("threads", Integer.toString(duck.getThreads()));
+        }
+        return props;
     }
 
     public Path dbPath() {

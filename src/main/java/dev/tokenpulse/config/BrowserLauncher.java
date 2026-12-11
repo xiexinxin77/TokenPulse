@@ -26,7 +26,7 @@ public class BrowserLauncher {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onReady(ApplicationReadyEvent event) {
-        if (!properties.getTokenpulse().isOpenBrowser()) {
+        if (!properties.getTokenpulse().shouldOpenBrowser()) {
             return;
         }
         int port = resolvePort(event.getApplicationContext());
