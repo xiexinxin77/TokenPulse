@@ -5,8 +5,9 @@
 #   scripts/build-app.sh             build into build/TokenPulse.app
 #   scripts/build-app.sh --install   also quit the running copy, replace /Applications/TokenPulse.app, reopen
 #
-# Signing: set TP_SIGN_IDENTITY to the name of a self-signed "Code Signing" certificate in your keychain so
-# the signature stays the same across rebuilds. Without it the app is signed ad hoc.
+# Signing: create a self-signed "Code Signing" certificate named "TokenPulse Local" in Keychain Access (see
+# README) and it is picked up automatically, or set TP_SIGN_IDENTITY to another certificate name. A fixed
+# identity keeps notification and login-item permissions across rebuilds. Without one the app is signed ad hoc.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,8 +29,16 @@ cp "$BIN_DIR/TokenPulse" "$APP/Contents/MacOS/TokenPulse"
 cp "$ROOT/macos/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/target/tokenpulse.jar" "$APP/Contents/Resources/backend/tokenpulse.jar"
 
-echo "==> Signing (${TP_SIGN_IDENTITY:-ad hoc})"
-codesign --force --sign "${TP_SIGN_IDENTITY:--}" "$APP"
+echo "==> Stripping non-macOS-arm64 natives from the jar"
+python3 "$ROOT/scripts/slim_jar.py" "$APP/Contents/Resources/backend/tokenpulse.jar" --platform macos-arm64
+
+IDENTITY="${TP_SIGN_IDENTITY:-}"
+if [[ -z "$IDENTITY" ]] && security find-certificate -c "TokenPulse Local" >/dev/null 2>&1; then
+    IDENTITY="TokenPulse Local"
+fi
+
+echo "==> Signing (${IDENTITY:-ad hoc})"
+codesign --force --timestamp=none --sign "${IDENTITY:--}" "$APP"
 
 if $INSTALL; then
     echo "==> Installing to /Applications"
