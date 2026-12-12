@@ -7,7 +7,9 @@ struct PopoverView: View {
     let openDashboard: () -> Void
     let chooseJava: () -> Void
     let retry: () -> Void
+    let removeLegacyAgent: () -> Void
     let openLog: () -> Void
+    let openSettings: () -> Void
     let quit: () -> Void
 
     private let costColor = Color(red: 0.55, green: 0.42, blue: 0.85)
@@ -109,6 +111,9 @@ struct PopoverView: View {
                 if failure.kind == .javaMissing {
                     Button("选择 Java…", action: chooseJava)
                 }
+                if failure.kind == .alreadyRunning && LegacyLaunchAgent.isInstalled {
+                    Button("停用旧 LaunchAgent", action: removeLegacyAgent)
+                }
                 Button("重试", action: retry)
                 Button("查看日志", action: openLog)
             }
@@ -122,6 +127,11 @@ struct PopoverView: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(backend.handshake == nil)
             Spacer()
+            Button(action: openSettings) {
+                Image(systemName: "gearshape")
+            }
+            .buttonStyle(.borderless)
+            .help("设置")
             Button("退出", action: quit)
         }
         .controlSize(.small)
