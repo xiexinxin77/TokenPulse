@@ -40,6 +40,16 @@ struct APIClient {
         return try JSONDecoder().decode(Overview.self, from: data)
     }
 
+    func anomalies() async throws -> [Anomaly] {
+        let data = try await send(request("/api/v1/anomalies?includeDismissed=false&limit=50"))
+        return try JSONDecoder().decode(AnomalyList.self, from: data).items
+    }
+
+    func sources() async throws -> [SourceInfo] {
+        let data = try await send(request("/api/v1/sources"))
+        return try JSONDecoder().decode(SourceList.self, from: data).items
+    }
+
     /// Tells the backend whether the dashboard window is open; failures are ignored.
     func setForeground(_ foreground: Bool) async {
         let body = try? JSONSerialization.data(withJSONObject: ["foreground": foreground])
@@ -61,4 +71,32 @@ struct Overview: Decodable {
     }
 
     let metrics: Metrics
+}
+
+struct Anomaly: Decodable, Identifiable {
+    let anomalyId: String
+    let severity: String
+    let windowEnd: String?
+    let module: String?
+    let title: String
+    let description: String
+
+    var id: String { anomalyId }
+}
+
+private struct AnomalyList: Decodable {
+    let items: [Anomaly]
+}
+
+struct SourceInfo: Decodable, Identifiable {
+    let module: String
+    let enabled: Bool
+    let roots: [String]?
+    let db: String?
+
+    var id: String { module }
+}
+
+private struct SourceList: Decodable {
+    let items: [SourceInfo]
 }

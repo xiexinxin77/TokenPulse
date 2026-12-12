@@ -11,6 +11,10 @@ enum MainMenu {
         appMenu.addItem(withTitle: "关于 TokenPulse",
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
+        let settings = NSMenuItem(title: "设置…", action: #selector(AppDelegate.openSettings), keyEquivalent: ",")
+        settings.target = target
+        appMenu.addItem(settings)
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏 TokenPulse", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出 TokenPulse", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

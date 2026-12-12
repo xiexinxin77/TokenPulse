@@ -1,14 +1,20 @@
 import AppKit
 import Combine
 import SwiftUI
+import UserNotifications
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let backend = BackendManager()
     private let usage = UsageModel()
+    private let settings = AppSettings.shared
+    private var notifier: AnomalyNotifier!
+    private var settingsWindow: SettingsWindowController?
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var dashboard: DashboardWindowController?
+    /// A dashboard route asked for before the backend was ready (e.g. a notification clicked at launch).
+    private var pendingDashboardPath: String?
     private var refreshTimer: Timer?
     private var cancellables = Set<AnyCancellable>()
     private var foregroundChain: Task<Void, Never>?
@@ -21,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.build(target: self)
         setUpStatusItem()
         setUpPopover()
+        notifier = AnomalyNotifier(settings: settings) { [weak self] anomalyId in
+            self?.openAnomaly(anomalyId)
+        }
+        backend.extraArguments = { AppSettings.shared.backendArguments }
 
         backend.$state
             .receive(on: RunLoop.main)
@@ -30,7 +40,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.refreshUsage() }
         }
-        backend.start()
+
+        // The old LaunchAgent backend holds the single-instance lock; give it a moment to exit after removal.
+        let migrated = LegacyLaunchAgent.offerMigration()
+        notifier.requestAuthorizationIfNeeded()
+        if migrated {
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                self?.backend.start()
+            }
+        } else {
+            backend.start()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -78,7 +99,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openDashboard: { [weak self] in self?.openDashboard() },
             chooseJava: { [weak self] in self?.chooseJava() },
             retry: { [weak self] in self?.backend.restart() },
+            removeLegacyAgent: { [weak self] in
+                LegacyLaunchAgent.remove()
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    self?.backend.restart()
+                }
+            },
             openLog: { NSWorkspace.shared.open(AppPaths.backendLog) },
+            openSettings: { [weak self] in self?.openSettings() },
             quit: { NSApp.terminate(nil) })
         popover.contentViewController = NSHostingController(rootView: view)
     }
@@ -109,7 +138,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch state {
         case .ready:
             // A restarted backend has a new token: reopen the dashboard against it.
-            if dashboard != nil {
+            if let path = pendingDashboardPath {
+                pendingDashboardPath = nil
+                dashboard?.close()
+                openDashboard(path: path)
+            } else if dashboard != nil {
                 dashboard?.close()
                 openDashboard()
             } else {
@@ -126,8 +159,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshUsage() async {
         guard let handshake = backend.handshake else { return }
-        await usage.refresh(using: APIClient(handshake: handshake))
+        let client = APIClient(handshake: handshake)
+        await usage.refresh(using: client)
         updateStatusTitle()
+        await notifier.check(using: client)
     }
 
     private func chooseJava() {
@@ -155,16 +190,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Dashboard window
 
     @objc func openDashboard() {
+        openDashboard(path: nil)
+    }
+
+    /// Opens the dashboard; with a path, also navigates an already open window there.
+    private func openDashboard(path: String?) {
         popover.performClose(nil)
         guard let handshake = backend.handshake else {
+            pendingDashboardPath = path ?? "overview"
             backend.start()
             return
         }
         if dashboard == nil {
-            dashboard = DashboardWindowController(handshake: handshake) { [weak self] in
+            dashboard = DashboardWindowController(handshake: handshake, path: path ?? "overview") { [weak self] in
                 self?.dashboardClosed()
             }
             sendForeground(true)
+        } else if let path {
+            dashboard?.open(path: path)
         }
         NSApp.setActivationPolicy(.regular)
         dashboard?.showWindow(nil)
@@ -173,7 +216,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func dashboardClosed() {
         dashboard = nil
-        NSApp.setActivationPolicy(.accessory)
+        if settingsWindow == nil {
+            NSApp.setActivationPolicy(.accessory)
+        }
         sendForeground(false)
     }
 
@@ -189,5 +234,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func reloadDashboard() {
         dashboard?.reload()
+    }
+
+    private func openAnomaly(_ anomalyId: String) {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-_.")
+        let encoded = anomalyId.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        openDashboard(path: encoded.isEmpty ? "overview" : "overview?anomaly=\(encoded)")
+    }
+
+    // MARK: - Settings
+
+    @objc func openSettings() {
+        popover.performClose(nil)
+        if settingsWindow == nil {
+            let actions = SettingsActions(
+                chooseJava: { [weak self] in self?.chooseJava() },
+                autodetectJava: { [weak self] in
+                    UserDefaults.standard.removeObject(forKey: JavaLocator.defaultsKey)
+                    self?.backend.restart()
+                },
+                restartBackend: { [weak self] in self?.backend.restart() },
+                requestNotifications: { [weak self] in self?.notifier.requestAuthorizationIfNeeded() },
+                notificationStatus: { [weak self] in
+                    await self?.notifier.authorizationStatus() ?? .notDetermined
+                })
+            let view = SettingsView(backend: backend, settings: settings, actions: actions)
+            settingsWindow = SettingsWindowController(rootView: view) { [weak self] in
+                self?.settingsWindowClosed()
+            }
+        }
+        NSApp.setActivationPolicy(.regular)
+        settingsWindow?.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func settingsWindowClosed() {
+        settingsWindow = nil
+        if dashboard == nil {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }

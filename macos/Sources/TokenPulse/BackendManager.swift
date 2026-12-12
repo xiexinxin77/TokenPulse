@@ -18,6 +18,11 @@ struct BackendFailure: Equatable {
 @MainActor
 final class BackendManager: ObservableObject {
     @Published private(set) var state: BackendState = .stopped
+    /// The Java the backend runs on, once one was found.
+    @Published private(set) var java: JavaInstallation?
+
+    /// Extra Spring arguments (port, data source switches) read at every launch.
+    var extraArguments: @MainActor () -> [String] = { [] }
 
     /// Low-memory JVM flags measured for TokenPulse (see the macOS app plan).
     static let jvmFlags = [
@@ -53,6 +58,7 @@ final class BackendManager: ObservableObject {
             let located = await Task.detached(priority: .userInitiated) { JavaLocator.locate() }.value
             switch located {
             case .success(let java):
+                self.java = java
                 launch(java: java)
             case .failure(let error):
                 state = .failed(BackendFailure(kind: .javaMissing, message: error.message))
@@ -83,7 +89,7 @@ final class BackendManager: ObservableObject {
             "-jar", jar.path,
             "--tokenpulse.app.enabled=true",
             "--tokenpulse.app.parent-pid=\(ProcessInfo.processInfo.processIdentifier)",
-        ]
+        ] + extraArguments()
         if let log = openLog() {
             proc.standardOutput = log
             proc.standardError = log
@@ -142,8 +148,8 @@ final class BackendManager: ObservableObject {
         // A clean exit before becoming ready means another instance holds the single-instance lock.
         if status == 0 && !becameReady {
             state = .failed(BackendFailure(kind: .alreadyRunning, message:
-                "已有另一个 TokenPulse 后端在运行（可能是旧的 LaunchAgent）。"
-                + "请先运行 java -jar tokenpulse.jar uninstall-agent 或结束该进程，再点重试。"))
+                "已有另一个 TokenPulse 后端在运行（可能是旧的 LaunchAgent，或终端里用 java -jar 启动的）。"
+                + "结束它之后点重试。"))
             return
         }
         if uptime > 120 {
