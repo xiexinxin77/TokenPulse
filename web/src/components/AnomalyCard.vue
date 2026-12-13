@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { dismissAnomaly, fetchAnomalies } from '../api/dashboard'
 import { useDrillStore } from '../stores/drill'
 import { useFiltersStore } from '../stores/filters'
@@ -8,6 +8,7 @@ import { useLiveStore } from '../stores/live'
 import { formatBeijingDateTime } from '../utils/format'
 
 const router = useRouter()
+const route = useRoute()
 const drill = useDrillStore()
 const filters = useFiltersStore()
 const live = useLiveStore()
@@ -135,8 +136,35 @@ watch(
   }
 )
 
+// The macOS app opens /overview?anomaly=<id> when a notification is clicked: drill into that anomaly once.
+async function openLinkedAnomaly(anomalyId) {
+  if (!anomalyId) {
+    return
+  }
+  const query = { ...route.query }
+  delete query.anomaly
+  router.replace({ query })
+  await load()
+  const item = items.value.find((x) => x.anomalyId === anomalyId)
+  if (item) {
+    handleDrill(item)
+  }
+}
+
+watch(
+  () => route.query.anomaly,
+  (anomalyId) => {
+    openLinkedAnomaly(typeof anomalyId === 'string' ? anomalyId : '')
+  }
+)
+
 onMounted(() => {
-  load()
+  const anomalyId = route.query.anomaly
+  if (typeof anomalyId === 'string' && anomalyId) {
+    openLinkedAnomaly(anomalyId)
+  } else {
+    load()
+  }
 })
 
 // Backend descriptions embed raw integers (e.g. 1413571); add thousands separators for readability.

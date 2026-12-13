@@ -104,10 +104,17 @@ scripts/build-app.sh             # 产物在 build/TokenPulse.app
 scripts/build-app.sh --install   # 同时替换 /Applications/TokenPulse.app 并重新打开
 ```
 
-- 签名：设置 `TP_SIGN_IDENTITY` 为钥匙串里自建的“代码签名”证书名，重新构建后签名身份不变；不设置则用 ad-hoc 签名。不做公证，只供本机使用。
+- 体积：构建时 `scripts/slim_jar.py` 会去掉 jar 里其他平台的原生库（DuckDB、sqlite、zstd、JNA 只留 macOS arm64），后端 jar 从约 124 MB 降到约 42 MB。
+- 签名：不做公证，只供本机使用。没有证书时用 ad-hoc 签名，但每次重新构建签名都会变，系统可能把它当成新 app，重新询问通知权限、登录项也可能失效。建议建一张固定的自签名证书（只需做一次）：
+  1. 打开“钥匙串访问”，菜单栏选 钥匙串访问 → 证书助理 → 创建证书…
+  2. 名称填 `TokenPulse Local`，身份类型选“自签名根证书”，证书类型选“代码签名”，点创建。
+  3. 之后 `scripts/build-app.sh` 会自动用这张证书签名（第一次签名时钥匙串会弹窗，选“始终允许”）。想用别的证书名，设置 `TP_SIGN_IDENTITY="证书名"`。
+  4. 检查：`security find-identity -p codesigning` 能看到这张证书（显示 not trusted 不影响本机使用），`codesign -dv /Applications/TokenPulse.app` 的 Authority 是 `TokenPulse Local`。
 - 找 Java 的顺序：上次保存的路径、`/usr/libexec/java_home -v 17+`、Homebrew `openjdk*`、`~/Library/Java/JavaVirtualMachines`、`/Library/Java/JavaVirtualMachines`、SDKMAN。找不到时在菜单栏面板里点“选择 Java…”。
 - 后端日志：`~/.tokenpulse/logs/backend.log`。
-- 如果之前装过 LaunchAgent，请先运行 `java -jar target/tokenpulse.jar uninstall-agent`，否则 app 里的后端会因单实例锁起不来。
+- 如果之前装过 LaunchAgent（`~/Library/LaunchAgents/dev.tokenpulse.plist`），app 启动时会提示停用并把 plist 移到废纸篓；它会和 app 里的后端抢单实例锁。也可以手动运行 `java -jar target/tokenpulse.jar uninstall-agent`。
+- 设置（菜单栏面板右下角齿轮，或打开仪表盘时按 ⌘,）：登录时启动（系统“登录项”，建议 app 放在“应用程序”里）、异常通知、Java 路径、端口、各数据源开关。端口和数据源保存在 app 里，以启动参数传给后端，优先于 `~/.tokenpulse/config.yml`，保存后后端自动重启。
+- 异常通知：每分钟检查一次，出现“警告”或“严重”级别的新异常时发系统通知，点通知打开仪表盘并直接下钻到这条异常。第一次运行只记录已有异常，不补发；时间窗口结束超过 26 小时的旧异常（比如回填历史时检出的）也不通知。
 
 ## 数据目录与价格表
 

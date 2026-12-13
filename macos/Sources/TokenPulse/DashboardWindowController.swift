@@ -5,9 +5,12 @@ import WebKit
 /// closes, so its WebContent process and memory go away with it.
 final class DashboardWindowController: NSWindowController, NSWindowDelegate {
     private var webView: WKWebView?
+    private let baseURL: URL
     private let onClose: () -> Void
 
-    init(handshake: Handshake, onClose: @escaping () -> Void) {
+    /// `path` is a dashboard route relative to the backend, e.g. "overview" or "overview?anomaly=<id>".
+    init(handshake: Handshake, path: String = "overview", onClose: @escaping () -> Void) {
+        self.baseURL = handshake.baseURL
         self.onClose = onClose
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -21,7 +24,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         window.setFrameAutosaveName("TokenPulseDashboard")
         super.init(window: window)
         window.delegate = self
-        load(handshake: handshake)
+        load(handshake: handshake, path: path)
     }
 
     @available(*, unavailable)
@@ -29,7 +32,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) is not supported")
     }
 
-    private func load(handshake: Handshake) {
+    private func load(handshake: Handshake, path: String) {
         guard let window else { return }
         let config = WKWebViewConfiguration()
         // Nothing persists between launches; the token cookie only lives for this window.
@@ -39,7 +42,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         window.contentView = web
         webView = web
 
-        let url = handshake.baseURL.appendingPathComponent("overview")
+        let url = Self.url(base: handshake.baseURL, path: path)
         let cookie = HTTPCookie(properties: [
             .originURL: handshake.baseURL,
             .path: "/",
@@ -57,6 +60,14 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
 
     func reload() {
         webView?.reload()
+    }
+
+    func open(path: String) {
+        webView?.load(URLRequest(url: Self.url(base: baseURL, path: path)))
+    }
+
+    private static func url(base: URL, path: String) -> URL {
+        URL(string: path, relativeTo: base)?.absoluteURL ?? base.appendingPathComponent("overview")
     }
 
     func windowWillClose(_ notification: Notification) {
